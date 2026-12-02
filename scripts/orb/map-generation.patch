@@ -1,0 +1,105 @@
+--- a/src/Tracking.cc
++++ b/src/Tracking.cc
+@@ -19,6 +19,7 @@
+ 
+ #include "Tracking.h"
+ #include "FrameMapSnapshot.h"
++#include <unordered_map>
+ 
+ #include "ORBmatcher.h"
+ #include "FrameDrawer.h"
+@@ -42,6 +43,28 @@
+ {
+ 
+ thread_local FrameMapSnapshot* romo_frame_snapshot = nullptr;
++
++namespace {
++struct MapGenerations {
++    unsigned long resets = 0;
++    std::unordered_map<unsigned long, unsigned long> by_map;
++};
++
++// TrackMonocular and its synchronous reset run on the capturing thread.
++thread_local std::unordered_map<const Tracking*, MapGenerations> map_generations;
++
++void capture_map_generation(const Tracking* tracker, Map* map)
++{
++    if (!romo_frame_snapshot)
++        return;
++    auto& state = map_generations[tracker];
++    auto& snapshot = *romo_frame_snapshot;
++    snapshot.active_reset_generation = state.resets;
++    snapshot.map_id = map ? static_cast<int>(map->GetId()) : -1;
++    const auto current = map ? state.by_map.find(map->GetId()) : state.by_map.end();
++    snapshot.map_generation = current == state.by_map.end() ? 0 : current->second;
++}
++}
+ 
+ 
+ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase* pKFDB, const string &strSettingPath, const int sensor, Settings* settings, const string &_nameSeq):
+@@ -531,6 +554,7 @@
+ 
+ Tracking::~Tracking()
+ {
++    map_generations.erase(this);
+     //f_track_stats.close();
+ 
+ }
+@@ -1612,6 +1636,8 @@
+ #endif
+ 
+     lastID = mCurrentFrame.mnId;
++    if (romo_frame_snapshot)
++        capture_map_generation(this, mpAtlas->GetCurrentMap());
+     Track();
+ 
+     return mCurrentFrame.GetPose();
+@@ -1887,6 +1913,7 @@
+ 
+     // Get Map Mutex -> Map cannot be changed
+     unique_lock<mutex> lock(pCurrentMap->mMutexMapUpdate);
++    capture_map_generation(this, pCurrentMap);
+ 
+     mbMapUpdated = false;
+ 
+@@ -3835,6 +3862,10 @@
+     // Clear Map (this erase MapPoints and KeyFrames)
+     mpAtlas->clearAtlas();
+     mpAtlas->CreateNewMap();
++    auto& generations = map_generations[this];
++    generations.by_map.clear();
++    if (auto* map = mpAtlas->GetCurrentMap())
++        generations.by_map[map->GetId()] = ++generations.resets;
+     if (mSensor==System::IMU_STEREO || mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_RGBD)
+         mpAtlas->SetInertialSensor();
+     mnInitialFrameId = 0;
+@@ -3894,6 +3925,8 @@
+ 
+     // Clear Map (this erase MapPoints and KeyFrames)
+     mpAtlas->clearMap();
++    auto& generations = map_generations[this];
++    generations.by_map[pMap->GetId()] = ++generations.resets;
+ 
+ 
+     //KeyFrame::nNextId = mpAtlas->GetLastInitKFid();
+--- a/include/FrameMapSnapshot.h
++++ b/include/FrameMapSnapshot.h
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
+ #include <vector>
++
++#define ROMO_FRAME_MAP_GENERATIONS 1
+ #include "sophus/se3.hpp"
+ 
+ namespace ORB_SLAM3 {
+@@ -16,6 +18,9 @@
+     Sophus::SE3f world_to_camera;
+     std::vector<FrameMapPoint> points;
+     bool available = false;
++    int map_id = -1;
++    unsigned long map_generation = 0;
++    unsigned long active_reset_generation = 0;
+ };
+ 
+ // Scoped to one synchronous TrackMonocular call on the caller's thread.

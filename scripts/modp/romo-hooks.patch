@@ -1,0 +1,47 @@
+--- a/utils_new/gaussian_models.py
++++ b/utils_new/gaussian_models.py
+@@ -408,10 +408,10 @@
+ 
+     @torch.no_grad()
+     def prune_w_opacity(self, threshold):
+-        opacity = self.get_opacity
+-
+-        valid_mask = opacity > threshold
+-
++        self.prune_by_mask(self.get_opacity > threshold)
++
++    @torch.no_grad()
++    def prune_by_mask(self, valid_mask):
+         new_params = {}
+         for name, optimizer in self.optimizers.items():
+             assert len(optimizer.param_groups) == 1
+@@ -1329,7 +1329,7 @@
+             return False
+ 
+     @torch.no_grad()
+-    def add_new_gaussians(self, cam, create_new_group=False, render_pkg=None, level=0):
++    def add_new_gaussians(self, cam, create_new_group=False, render_pkg=None, level=0, dense_pixels=None):
+         # t1 = torch.cuda.Event(enable_timing=True)
+         # t2 = torch.cuda.Event(enable_timing=True)
+ 
+@@ -1381,14 +1381,15 @@
+                 pts_2d = pts_2d[valid_semi_pts]
+                 pts_depth = pts_depth[valid_semi_pts]  # remove low error regions
+ 
+-                extra_pts_2d = flatten_index[valid_extra]
++                extra_pts_2d = flatten_index[valid_extra] if dense_pixels is None else dense_pixels
+                 if len(extra_pts_2d) > 0 and extra_pts_num > 0:
+                     # extra_pts_2d = np.random.choice(extra_pts_2d, min(extra_pts_num, len(extra_pts_2d)), replace=False)
+                     # extra_pts_2d_index = torch.randperm(len(extra_pts_2d))[:min(extra_pts_num, len(extra_pts_2d))].to(device)
+-                    extra_pts_2d_index = torch.randint(
+-                        len(extra_pts_2d), (min(extra_pts_num, len(extra_pts_2d)),)
+-                    ).to(device)
+-                    extra_pts_2d = extra_pts_2d[extra_pts_2d_index]
++                    if dense_pixels is None:
++                        extra_pts_2d_index = torch.randint(
++                            len(extra_pts_2d), (min(extra_pts_num, len(extra_pts_2d)),)
++                        ).to(device)
++                        extra_pts_2d = extra_pts_2d[extra_pts_2d_index]
+                     extra_pts_2d = torch.stack(
+                         [extra_pts_2d % w + 0.5, extra_pts_2d // w + 0.5], axis=-1
+                     ).float()

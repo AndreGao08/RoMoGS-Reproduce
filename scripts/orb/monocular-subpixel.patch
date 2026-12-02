@@ -1,0 +1,166 @@
+--- a/src/Frame.cc
++++ b/src/Frame.cc
+@@ -17,6 +17,14 @@
+ */
+ 
+ #include "Frame.h"
++#include <opencv2/imgproc.hpp>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <iomanip>
++#include <stdexcept>
++
+ 
+ #include "G2oTypes.h"
+ #include "MapPoint.h"
+@@ -32,6 +40,140 @@
+ 
+ namespace ORB_SLAM3
+ {
++
++namespace {
++constexpr int kRefineHalfWindow = 3;
++constexpr int kRefineMargin = kRefineHalfWindow + 1;
++constexpr float kMaxRefineMovement = 1.5f;
++constexpr double kMinimumGradientEigenvalue = 25.;
++std::uint64_t AddBytes(std::uint64_t hash, const void* memory, std::size_t size)
++{
++    const auto* data = static_cast<const unsigned char*>(memory);
++    for (std::size_t i = 0; i < size; ++i)
++        hash = (hash ^ data[i]) * UINT64_C(1099511628211);
++    return hash;
++}
++
++std::uint64_t ImmutableSignature(const std::vector<cv::KeyPoint>& keys, const cv::Mat& descriptors)
++{
++    std::uint64_t hash = UINT64_C(14695981039346656037);
++    for (const auto& k : keys) {
++        hash = AddBytes(hash, &k.size, sizeof(k.size));
++        hash = AddBytes(hash, &k.angle, sizeof(k.angle));
++        hash = AddBytes(hash, &k.response, sizeof(k.response));
++        hash = AddBytes(hash, &k.octave, sizeof(k.octave));
++        hash = AddBytes(hash, &k.class_id, sizeof(k.class_id));
++    }
++    for (int i = 0; i < descriptors.rows; ++i)
++        hash = AddBytes(hash, descriptors.ptr(i), descriptors.cols * descriptors.elemSize());
++    return hash;
++}
++
++std::uint64_t PositionSignature(const std::vector<cv::KeyPoint>& keys)
++{
++    std::uint64_t hash = UINT64_C(14695981039346656037);
++    for (const auto& k : keys) {
++        hash = AddBytes(hash, &k.pt.x, sizeof(k.pt.x));
++        hash = AddBytes(hash, &k.pt.y, sizeof(k.pt.y));
++    }
++    return hash;
++}
++
++bool InsideRefinementArea(const cv::Point2f& p, const cv::Mat& image)
++{
++    return std::isfinite(p.x) && std::isfinite(p.y)
++        && p.x >= kRefineMargin && p.y >= kRefineMargin
++        && p.x < image.cols - kRefineMargin - 1 && p.y < image.rows - kRefineMargin - 1;
++}
++
++bool EnoughGradient(const cv::Mat& image, const cv::Point2f& p)
++{
++    const int x = cvRound(p.x), y = cvRound(p.y);
++    double xx = 0., yy = 0., xy = 0.;
++    for (int j = -kRefineHalfWindow; j <= kRefineHalfWindow; ++j) {
++        const auto* row = image.ptr<unsigned char>(y + j);
++        const auto* above = image.ptr<unsigned char>(y + j - 1);
++        const auto* below = image.ptr<unsigned char>(y + j + 1);
++        for (int i = -kRefineHalfWindow; i <= kRefineHalfWindow; ++i) {
++            const int col = x + i;
++            const double dx = .5 * (row[col+1] - row[col-1]);
++            const double dy = .5 * (below[col] - above[col]);
++            xx += dx * dx;
++            yy += dy * dy;
++            xy += dx * dy;
++        }
++    }
++    const double smallest = .5 * (xx + yy - std::hypot(xx - yy, 2. * xy)) / 49.;
++    return smallest >= kMinimumGradientEigenvalue;
++}
++
++void RefineMonocularGeometry(const cv::Mat& image, std::vector<cv::KeyPoint>& keys,
++                             const cv::Mat& descriptors, double timestamp)
++{
++    const char* mode = std::getenv("ROMO_ORB_MONO_SUBPIXEL");
++    const bool enabled = mode && std::strcmp(mode, "1") == 0;
++    const char* audit_path = std::getenv("ROMO_ORB_SUBPIXEL_AUDIT");
++    const bool auditing = audit_path && *audit_path;
++    if (!enabled && !auditing)
++        return;
++    if (enabled && image.type() != CV_8UC1)
++        throw std::runtime_error("Monocular subpixel requires native 8-bit grayscale");
++    const auto immutable = auditing ? ImmutableSignature(keys, descriptors) : 0;
++    const auto before = auditing ? PositionSignature(keys) : 0;
++    std::vector<std::size_t> indices;
++    std::vector<cv::Point2f> refined;
++    std::vector<float> movement;
++    std::size_t boundary = 0, low_texture = 0, rejected = 0;
++    if (enabled) {
++        for (std::size_t i = 0; i < keys.size(); ++i) {
++            const auto p = keys[i].pt;
++            if (!InsideRefinementArea(p, image)) {
++                ++boundary;
++                continue;
++            }
++            if (!EnoughGradient(image, p)) {
++                ++low_texture;
++                continue;
++            }
++            indices.push_back(i);
++            refined.push_back(p);
++        }
++        if (!refined.empty())
++            cv::cornerSubPix(image, refined, cv::Size(kRefineHalfWindow, kRefineHalfWindow), cv::Size(-1, -1),
++                             cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 20, .01));
++        for (std::size_t i = 0; i < refined.size(); ++i) {
++            auto& current = keys[indices[i]].pt;
++            const auto delta = refined[i] - current;
++            const float distance = std::hypot(delta.x, delta.y);
++            if (!InsideRefinementArea(refined[i], image) || !std::isfinite(distance) ||
++                    distance > kMaxRefineMovement) {
++                ++rejected;
++                continue;
++            }
++            if (distance > 0.) {
++                current = refined[i];
++                movement.push_back(distance);
++            }
++        }
++    }
++    if (auditing) {
++        if (immutable != ImmutableSignature(keys, descriptors))
++            throw std::runtime_error("Subpixel changed ORB descriptor, ordering metadata, or octave");
++        static std::ofstream audit(audit_path);
++        if (!audit)
++            throw std::runtime_error("Cannot open monocular subpixel audit");
++        std::sort(movement.begin(), movement.end());
++        const auto n = movement.size();
++        audit << std::setprecision(17) << timestamp << '\t' << enabled << '\t' << keys.size()
++              << '\t' << indices.size() << '\t' << boundary << '\t' << low_texture << '\t' << rejected
++              << '\t' << n << '\t' << (n ? movement[n/2] : 0.)
++              << '\t' << (n ? movement[(n-1)*9/10] : 0.) << '\t' << (n ? movement.back() : 0.)
++              << '\t' << immutable << '\t' << before << '\t' << PositionSignature(keys) << '\n';
++        audit.flush();
++    }
++}
++}
++
+ 
+ long unsigned int Frame::nNextId=0;
+ bool Frame::mbInitialComputations=true;
+@@ -317,6 +459,7 @@
+ 
+ 
+     N = mvKeys.size();
++    RefineMonocularGeometry(imGray, mvKeys, mDescriptors, mTimeStamp);
+     if(mvKeys.empty())
+         return;
+ 

@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(romo_orb LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 11)
+find_package(Eigen3 REQUIRED)
+find_package(OpenCV 4.4 REQUIRED)
+find_package(Pangolin REQUIRED)
+if(NOT EXISTS "${ORB_SLAM3}/lib/libORB_SLAM3.so")
+    message(FATAL_ERROR "Set ORB_SLAM3 to a compiled UZ-SLAMLab/ORB_SLAM3 checkout")
+endif()
+add_executable(romo_orb track.cpp)
+target_compile_options(romo_orb PRIVATE -march=native)
+target_include_directories(romo_orb PRIVATE "${ORB_SLAM3}" "${ORB_SLAM3}/include"
+    "${ORB_SLAM3}/include/CameraModels" "${ORB_SLAM3}/Thirdparty/Sophus" ${Pangolin_INCLUDE_DIRS})
+if(EXISTS "${ORB_SLAM3}/include/FrameMapSnapshot.h")
+    target_compile_definitions(romo_orb PRIVATE ROMO_FRAME_MAP_SNAPSHOT)
+endif()
+target_link_libraries(romo_orb PRIVATE "${ORB_SLAM3}/lib/libORB_SLAM3.so" Eigen3::Eigen
+    ${OpenCV_LIBS} ${Pangolin_LIBRARIES})

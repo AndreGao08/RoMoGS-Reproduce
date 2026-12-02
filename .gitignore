@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.local-deps/
+.pytest_cache/
+.ruff_cache/
+third_party/
+build/
+*.so
+data/
+runs/

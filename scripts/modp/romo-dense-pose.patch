@@ -1,0 +1,41 @@
+--- a/utils_new/gaussian_models.py
++++ b/utils_new/gaussian_models.py
+@@ -569,6 +569,7 @@
+         self.init_gaussian_config["lr_final_step"] = self.gaussian_pos_schedule_steps
+ 
+         self.MAX_LEVEL = 4
++        self.refined_dense_pose = False
+ 
+         self.init_gaussian_groups()
+ 
+@@ -1406,6 +1407,7 @@
+                     [extra_pts_2d % w + 0.5, extra_pts_2d // w + 0.5], axis=-1
+                 ).float()
+ 
++            sparse_count = len(pts_2d)
+             if extra_pts_2d is not None:
+                 # est_depth, std_mask = self.depth_cov_estimator.query(cam.get_gt_image(level), selected_pts_depth, selected_pts_2d, extra_pts_2d)
+                 est_depth, std_mask = self.depth_cov_estimator.query_tensor(
+@@ -1433,10 +1435,18 @@
+                     )  # concat semi-dense pts with extra pts
+                     pts_depth = torch.cat([pts_depth, extra_pts_depth], dim=0)
+ 
+-            # pts_3d = unproject_pts(pts_2d, pts_depth, cam.get_int_mat(level).cpu().numpy(), cam.get_raw_pose().detach().cpu().numpy())
+-            pts_3d = unproject_pts_tensor(
+-                pts_2d, pts_depth, cam.get_int_mat(level), cam.get_raw_pose().detach()
+-            )
++            intrinsics = cam.get_int_mat(level)
++            raw_pose = cam.get_raw_pose().detach()
++            if self.refined_dense_pose and len(pts_2d) > sparse_count:
++                sparse_points = unproject_pts_tensor(
++                    pts_2d[:sparse_count], pts_depth[:sparse_count], intrinsics, raw_pose
++                )
++                dense_points = unproject_pts_tensor(
++                    pts_2d[sparse_count:], pts_depth[sparse_count:], intrinsics, cam.get_pose().detach()
++                )
++                pts_3d = torch.cat((sparse_points, dense_points), dim=0)
++            else:
++                pts_3d = unproject_pts_tensor(pts_2d, pts_depth, intrinsics, raw_pose)
+ 
+             color_img = cam.get_gt_image(level)
+ 

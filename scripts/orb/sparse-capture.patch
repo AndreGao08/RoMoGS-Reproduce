@@ -1,0 +1,57 @@
+diff --git a/src/Tracking.cc b/src/Tracking.cc
+index 5191451..d48e172 100644
+--- a/src/Tracking.cc
++++ b/src/Tracking.cc
+@@ -2492,7 +2492,7 @@ void Tracking::MonocularInitialization()
+         int nmatches = matcher.SearchForInitialization(mInitialFrame,mCurrentFrame,mvbPrevMatched,mvIniMatches,100);
+ 
+         // Check if there are enough correspondences
+-        if(nmatches<100)
++        if(nmatches<65)
+         {
+             mbReadyToInitializate = false;
+             return;
+@@ -3027,7 +3027,7 @@ bool Tracking::TrackLocalMap()
+     // Decide if the tracking was succesful
+     // More restrictive if there was a relocalization recently
+     mpLocalMapper->mnMatchesInliers=mnMatchesInliers;
+-    if(mCurrentFrame.mnId<mnLastRelocFrameId+mMaxFrames && mnMatchesInliers<50)
++    if(mCurrentFrame.mnId<mnLastRelocFrameId+mMaxFrames && mnMatchesInliers<(mSensor == System::MONOCULAR ? 30 : 50))
+         return false;
+ 
+     if((mnMatchesInliers>10)&&(mState==RECENTLY_LOST))
+@@ -3054,7 +3054,7 @@ bool Tracking::TrackLocalMap()
+     }
+     else
+     {
+-        if(mnMatchesInliers<30)
++        if(mnMatchesInliers<22)
+             return false;
+         else
+             return true;
+diff --git a/src/TwoViewReconstruction.cc b/src/TwoViewReconstruction.cc
+index 2e3448b..7951403 100644
+--- a/src/TwoViewReconstruction.cc
++++ b/src/TwoViewReconstruction.cc
+@@ -113,18 +113,18 @@ namespace ORB_SLAM3
+         if(SH+SF == 0.f) return false;
+         float RH = SH/(SH+SF);
+ 
+-        float minParallax = 1.0;
++        float minParallax = 0.65;
+ 
+         // Try to reconstruct from homography or fundamental depending on the ratio (0.40-0.45)
+         if(RH>0.50) // if(RH>0.40)
+         {
+             //cout << "Initialization from Homography" << endl;
+-            return ReconstructH(vbMatchesInliersH,H, mK,T21,vP3D,vbTriangulated,minParallax,50);
++            return ReconstructH(vbMatchesInliersH,H, mK,T21,vP3D,vbTriangulated,minParallax,40);
+         }
+         else //if(pF_HF>0.6)
+         {
+             //cout << "Initialization from Fundamental" << endl;
+-            return ReconstructF(vbMatchesInliersF,F,mK,T21,vP3D,vbTriangulated,minParallax,50);
++            return ReconstructF(vbMatchesInliersF,F,mK,T21,vP3D,vbTriangulated,minParallax,40);
+         }
+     }
+ 

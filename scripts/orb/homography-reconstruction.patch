@@ -1,0 +1,11 @@
+diff --git a/src/TwoViewReconstruction.cc b/src/TwoViewReconstruction.cc
+--- a/src/TwoViewReconstruction.cc
++++ b/src/TwoViewReconstruction.cc
+@@ -729,6 +729,7 @@ namespace ORB_SLAM3
+         if(secondBestGood<0.75*bestGood && bestParallax>=minParallax && bestGood>minTriangulated && bestGood>0.9*N)
+         {
+             T21 = Sophus::SE3f(vR[bestSolutionIdx], vt[bestSolutionIdx]);
++            vP3D.swap(bestP3D);
+             vbTriangulated = bestTriangulated;
+ 
+             return true;

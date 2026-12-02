@@ -1,0 +1,68 @@
+--- a/src/TwoViewReconstruction.cc
++++ b/src/TwoViewReconstruction.cc
+@@ -24,6 +24,9 @@
+ #include "Thirdparty/DBoW2/DUtils/Random.h"
+ 
+ #include<thread>
++#include <cstdlib>
++#include <string>
++#include <opencv2/calib3d.hpp>
+ 
+ 
+ using namespace std;
+@@ -108,6 +111,55 @@
+         // Wait until both threads have finished
+         threadH.join();
+         threadF.join();
++
++        const char* calibrated = std::getenv("ROMO_ORB_CALIBRATED_BOOTSTRAP");
++        if (calibrated && std::string(calibrated) == "1" && SH + SF > 0.f)
++        {
++            // Match the geometry limits of the sparse-capture control.
++            constexpr float minParallax = 0.65f;
++            constexpr int minTriangulated = 40;
++            const auto fromHomography = [&]() {
++                return ReconstructH(vbMatchesInliersH, H, mK, T21, vP3D, vbTriangulated,
++                                    minParallax, minTriangulated);
++            };
++            const auto fromFundamental = [&]() {
++                return ReconstructF(vbMatchesInliersF, F, mK, T21, vP3D, vbTriangulated,
++                                    minParallax, minTriangulated);
++            };
++            const bool preferHomography = SH / (SH + SF) > 0.50f;
++            if (preferHomography ? (fromHomography() || fromFundamental())
++                                 : (fromFundamental() || fromHomography()))
++                return true;
++
++            // Retain the tracker's own triangulation and parallax checks
++            // while fitting the motion directly with the known intrinsics.
++            std::vector<cv::Point2f> left, right;
++            left.reserve(mvMatches12.size());
++            right.reserve(mvMatches12.size());
++            for (const auto& match : mvMatches12)
++            {
++                left.push_back(mvKeys1[match.first].pt);
++                right.push_back(mvKeys2[match.second].pt);
++            }
++            cv::Mat camera(3, 3, CV_64F), mask;
++            for (int y = 0; y < 3; ++y)
++                for (int x = 0; x < 3; ++x)
++                    camera.at<double>(y, x) = mK(y, x);
++            const cv::Mat essential = cv::findEssentialMat(left, right, camera, cv::RANSAC, .999, 1.5, mask);
++            if (essential.rows != 3 || essential.cols != 3 || mask.total() != mvMatches12.size())
++                return false;
++            Eigen::Matrix3f coefficients;
++            for (int y = 0; y < 3; ++y)
++                for (int x = 0; x < 3; ++x)
++                    coefficients(y, x) = essential.at<double>(y, x);
++            const Eigen::Matrix3f inv = mK.inverse();
++            Eigen::Matrix3f fundamental = inv.transpose() * coefficients * inv;
++            std::vector<bool> inliers(mask.total(), false);
++            for (size_t i = 0; i < mask.total(); ++i)
++                inliers[i] = mask.at<unsigned char>(i) != 0;
++            return ReconstructF(inliers, fundamental, mK, T21, vP3D, vbTriangulated,
++                                minParallax, minTriangulated);
++        }
+ 
+         // Compute ratio of scores
+         if(SH+SF == 0.f) return false;

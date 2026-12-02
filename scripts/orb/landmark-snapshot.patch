@@ -1,0 +1,94 @@
+--- a/src/Tracking.cc
++++ b/src/Tracking.cc
+@@ -18,6 +18,7 @@
+ 
+ 
+ #include "Tracking.h"
++#include "FrameMapSnapshot.h"
+ 
+ #include "ORBmatcher.h"
+ #include "FrameDrawer.h"
+@@ -39,6 +40,8 @@
+ 
+ namespace ORB_SLAM3
+ {
++
++thread_local FrameMapSnapshot* romo_frame_snapshot = nullptr;
+ 
+ 
+ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase* pKFDB, const string &strSettingPath, const int sensor, Settings* settings, const string &_nameSeq):
+@@ -2319,6 +2322,29 @@
+ 
+     }
+ 
++
++    if (romo_frame_snapshot && mState == OK && mCurrentFrame.isSet())
++    {
++        auto& snapshot = *romo_frame_snapshot;
++        snapshot.world_to_camera = mCurrentFrame.GetPose();
++        const auto& points = mCurrentFrame.mvpMapPoints;
++        const auto& pixels = mCurrentFrame.mvKeysUn;
++        snapshot.points.reserve(std::min(points.size(), pixels.size()));
++        for (std::size_t i = 0; i < std::min(points.size(), pixels.size()); ++i)
++        {
++            auto* point = points[i];
++            if (!point || point->isBad() || point->GetMap() != pCurrentMap)
++                continue;
++            const auto world = point->GetWorldPos();
++            if (!world.allFinite())
++                continue;
++            snapshot.points.push_back({static_cast<int>(pCurrentMap->GetId()), point->mnId,
++                                      world.x(), world.y(), world.z(), pixels[i].pt.x,
++                                      pixels[i].pt.y, pixels[i].octave});
++        }
++        snapshot.available = true;
++    }
++
+ #ifdef REGISTER_LOOP
+     if (Stop()) {
+ 
+--- /dev/null
++++ b/include/FrameMapSnapshot.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include <vector>
++#include "sophus/se3.hpp"
++
++namespace ORB_SLAM3 {
++
++struct FrameMapPoint {
++    int map_id;
++    unsigned long point_id;
++    float x, y, z, u, v;
++    int octave;
++};
++
++struct FrameMapSnapshot {
++    Sophus::SE3f world_to_camera;
++    std::vector<FrameMapPoint> points;
++    bool available = false;
++};
++
++// Scoped to one synchronous TrackMonocular call on the caller's thread.
++extern thread_local FrameMapSnapshot* romo_frame_snapshot;
++
++class ScopedFrameMapSnapshot {
++public:
++    explicit ScopedFrameMapSnapshot(FrameMapSnapshot& snapshot)
++        : previous_(romo_frame_snapshot) {
++        romo_frame_snapshot = &snapshot;
++    }
++
++    ~ScopedFrameMapSnapshot() {
++        romo_frame_snapshot = previous_;
++    }
++
++    ScopedFrameMapSnapshot(const ScopedFrameMapSnapshot&) = delete;
++    ScopedFrameMapSnapshot& operator=(const ScopedFrameMapSnapshot&) = delete;
++
++private:
++    FrameMapSnapshot* previous_;
++};
++
++}
