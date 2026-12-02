@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import torch
 
-from romo_gs.modp_render_control import PublicHessianPruning
+from romo_gs.modp_render_control import HessianOnlinePruning
 from scripts.fit_modp_reprojection_gauge import save
 from scripts.modp.current_frame_insertion import CurrentFrameInsertion, defer_hessian_pruning
 
@@ -17,8 +17,8 @@ def run_case(lm, interval, enabled):
             self.splats = {"means": torch.zeros((3, 3))}
             self.splats["means"][:, 0] = torch.arange(3, dtype=torch.float32)
             self.non_trainable_params = {
-                PublicHessianPruning.score_key: torch.tensor([0., 2., 3.]),
-                PublicHessianPruning.views_key: torch.tensor([11, 11, 11]),
+                HessianOnlinePruning.score_key: torch.tensor([0., 2., 3.]),
+                HessianOnlinePruning.views_key: torch.tensor([11, 11, 11]),
             }
 
         @property
@@ -42,7 +42,7 @@ def run_case(lm, interval, enabled):
             return group.get_num
 
     model = Model()
-    prune = PublicHessianPruning(.34)
+    prune = HessianOnlinePruning(.34)
 
     def dispatch():
         order.append("arrival")
@@ -56,7 +56,7 @@ def run_case(lm, interval, enabled):
     mapper.update_kf()
     assert group.get_num == 3
     # One appended row after the three existing rows. Its visit count makes
-    # the actual PublicHessianPruning skip it while removing earlier row zero.
+    # the actual HessianOnlinePruning skip it while removing earlier row zero.
     group.splats["means"] = torch.cat((group.splats["means"], torch.tensor([[3., 0., 0.]])))
     group.non_trainable_params[prune.score_key] = torch.tensor([0., 2., 3., 0.])
     group.non_trainable_params[prune.views_key] = torch.tensor([11, 11, 11, 0])

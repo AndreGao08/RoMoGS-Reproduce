@@ -11,12 +11,13 @@ import yaml
 from romo_gs.run import Metrics, average, save_rgb
 from romo_gs.sequence import Sequence
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.score_modp_reprojection_gauge import load_model, render_model
 
 
 def read_controls(baseline, candidate, scored_transport):
-    original = load(baseline / "control.json")
-    replay = load(candidate / "control.json")
+    original = load_control(baseline)
+    replay = load_control(candidate)
     assert replay.pop("skip_held_out_evaluation") is True
     original.setdefault("depthcov_coordinates", "legacy")
     replay.setdefault("depthcov_coordinates", "legacy")
@@ -34,7 +35,7 @@ def read_controls(baseline, candidate, scored_transport):
         assert stats["baseline"][key] == stats["causal"][key]
     audit = load(candidate / "causal-orb-replay.json")
     mapper = config["Mapper"]
-    paper = mapper["CameraOptimizer"]
+    camera = mapper["CameraOptimizer"]
     # These archived every-frame runs have one initialization iteration block.
     frames = stats["baseline"]["keyframes"]
     init_steps = mapper["initialization_iters"]
@@ -44,7 +45,7 @@ def read_controls(baseline, candidate, scored_transport):
     budget = [init_steps if i == init_index else frame_steps for i in range(frames)]
     step_fields = (("gaussian_adam_steps", "gaussian_adam_steps_before_frame", budget),
                    ("pose_adam_steps", "pose_adam_steps_before_frame",
-                    [min(paper["pose_opt_steps"], component) for component in budget]))
+                    [min(camera["pose_opt_steps"], component) for component in budget]))
     for total, counter, expected in step_fields:
         observed = [row[counter] for row in audit["frames"]] + [audit[total]]
         assert len(observed) == len(expected) + 1 and observed[0] == 0

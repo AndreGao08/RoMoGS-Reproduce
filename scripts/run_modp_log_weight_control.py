@@ -7,16 +7,17 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
 
 
 def check_pair(baseline, candidate):
-    old, new = [load(run / "control.json") for run in (baseline, candidate)]
-    assert old.pop("log_densification_weight", "dssim") == "dssim"
-    assert new.pop("log_densification_weight") == "ssim"
-    assert old == new and old["log_densification"] and old["depthcov_coordinates"] == "pixel-index"
+    old, new = [load_control(run) for run in (baseline, candidate)]
+    assert old.pop("depth_based_init_weight", "dssim") == "dssim"
+    assert new.pop("depth_based_init_weight") == "ssim"
+    assert old == new and old["depth_based_init"] and old["depthcov_coordinates"] == "pixel-index"
     configs = [yaml.safe_load((run / "config.yaml").read_text()) for run in (baseline, candidate)]
     for config in configs:
         config["Results"].pop("save_dir")
@@ -62,7 +63,7 @@ def train(baseline, output, modp):
         move_partial(candidate)
         move_partial(log)
         args = matched_map_arguments(modp, load(baseline / "control.json")["manifest"], candidate, "pixel-index")
-        if command("scripts.run_modp_control", args + ["--log-densification-weight", "ssim"], log):
+        if command("scripts.run_modp_control", args + ["--depth-based-init-weight", "ssim"], log):
             raise RuntimeError(f"{output.name}: mapping failed; see {log}")
     proof = check_pair(baseline, candidate)
     save(output / "matched-map-audit.json", proof)

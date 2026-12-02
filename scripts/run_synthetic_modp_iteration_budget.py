@@ -8,6 +8,7 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
@@ -24,11 +25,11 @@ def budget(config):
 
 
 def audit_maps(baseline, candidate, steps, pose, ids, metadata_exposure=False):
-    old, current = [load(folder / "control.json") for folder in (baseline, candidate)]
-    for control in (old, current):
-        control.setdefault("log_densification_weight", "dssim")
+    old, current = [load_control(folder) for folder in (baseline, candidate)]
+    assert old.pop("pose_opt_steps") == 8
+    assert current.pop("pose_opt_steps") == pose
     assert old == current and current["skip_held_out_evaluation"]
-    assert current["log_densification_weight"] == "dssim"
+    assert current["depth_based_init_weight"] == "dssim"
     assert current["depthcov_coordinates"] == "pixel-index"
     if metadata_exposure:
         assert current["exposure_source"] == "evblender_metadata" and current["exposure_ms"] is None

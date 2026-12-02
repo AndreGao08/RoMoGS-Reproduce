@@ -7,6 +7,7 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
 
@@ -17,13 +18,11 @@ ARMS = {"projected-legacy": ("legacy", False), "measured-legacy": ("legacy", Tru
 
 
 def validate(archive, run, coordinates, measured):
-    left, right = [load(folder / "control.json") for folder in (archive, run)]
+    left, right = [load_control(folder) for folder in (archive, run)]
     assert left.pop("depthcov_coordinates", "legacy") == "legacy"
     assert right.pop("depthcov_coordinates", "legacy") == coordinates
     assert ("orb_measured_depths" in right) == measured
     right.pop("orb_measured_depths", None)
-    for control in (left, right):
-        control.setdefault("log_densification_weight", "dssim")
     assert left == right
     a, b = [yaml.safe_load((folder / "config.yaml").read_text()) for folder in (archive, run)]
     for cfg in (a, b):
@@ -64,9 +63,9 @@ def matched_map_arguments(modp, source, run, coord):
             "--depthcov-coordinates", coord, "--audit-depthcov-coordinates",
             "--width", 0, "--evaluation-width", 0, "--steps", 25,
             "--pose-opt-steps", 8, "--startup-keyframes", 8,
-            "--pose-update", "paper", "--analytic", "--color-transfer", "gamma22",
+            "--pose-update", "romo", "--analytic", "--color-transfer", "gamma22",
             "--refine-motion", "--motion-adam", "per-camera", "--full-lm",
-            "--lm-residual", "huber_ssim", "--log-densification", "--extra-points", 2600,
+            "--lm-residual", "huber_ssim", "--depth-based-init", "--extra-points", 2600,
             "--depthcov-preserve-aspect", "--full-resolution-optimization",
             "--keyframe-interval", 0, "--exposure-ms", 20, "--skip-held-out-evaluation"]
 

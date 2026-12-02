@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import torch
 
-from romo_gs.modp_render_control import use_analytic_renderer
+from romo_gs.modp_render_control import attach_exposure_integrated_renderer
 from scripts.run_modp_control import resolve_exposure
 
 
@@ -14,10 +14,12 @@ def evaluate(document, cli_value):
     records = document["frames"]
     motion = [[0., 0., 0.] for _ in records]
     sequence = SimpleNamespace(records=records, exposure=0., velocity=motion, angular=motion)
-    noop = lambda *args, **kwargs: None
+    def noop(*args, **kwargs):
+        pass
+
     model = type("StubGaussians", (), {"render_3dgs": noop, "render_batch_3dgs": noop})
     vendor = SimpleNamespace(GaussianModel=model, rasterization=noop)
-    _, shutter_camera, motion_at = use_analytic_renderer(vendor, sequence, override, "gamma22")
+    _, shutter_camera, motion_at = attach_exposure_integrated_renderer(vendor, sequence, override, "gamma22")
     durations = [motion_at(i, torch.eye(4))[2] for i in range(len(records))]
     through_camera = [shutter_camera(SimpleNamespace(cam_idx=i), torch.eye(4), torch.ones(4),
                                     8, 8, False).exposure for i in range(len(records))]

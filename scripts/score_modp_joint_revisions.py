@@ -8,13 +8,13 @@ import torch
 
 from romo_gs.run import Metrics
 from scripts.fit_modp_reprojection_gauge import load, save
+from scripts.modp.run_settings import load_control
 from scripts.score_modp_causal_revisions import score_scene
 
 
 def check_pair(camera, joint, prefix):
-    controls = [load(run / "control.json") for run in (camera, joint)]
+    controls = [load_control(run) for run in (camera, joint)]
     for control, expected in zip(controls, ("refresh-camera", "refresh-joint"), strict=True):
-        control.setdefault("log_densification_weight", "dssim")
         assert control.pop("orb_revision_map_state") == expected
         # Entry points from before exposure provenance recorded the same 20 ms.
         assert control.pop("exposure_source", "explicit") == "explicit"
@@ -30,10 +30,10 @@ def check_pair(camera, joint, prefix):
         for x, y in zip(a["revisions"], b["revisions"], strict=True):
             assert (x["dataset_index"], x["available_at"]) == (y["dataset_index"], y["available_at"])
     states = [r["map_state"] for r in timeline]
-    for l, r in zip(states[0]["frames"], states[1]["frames"], strict=True):
-        assert l["dataset_index"] == r["dataset_index"]
-        assert l["revised_frames"] == r["revised_frames"]
-        assert l["moved_rows"] == 0
+    for before, after in zip(states[0]["frames"], states[1]["frames"], strict=True):
+        assert before["dataset_index"] == after["dataset_index"]
+        assert before["revised_frames"] == after["revised_frames"]
+        assert before["moved_rows"] == 0
     assert states[0]["real_post_refresh_queries"] == states[1]["real_post_refresh_queries"]
     assert all(s["final_ply_row_alignment_exact"] and s["placeholders"] == 4 for s in states)
     return {arm: {key: val for key, val in state.items() if key != "frames"}

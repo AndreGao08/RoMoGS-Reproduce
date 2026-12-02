@@ -7,18 +7,17 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
 
 
 def validate(archive, current):
-    before, after = [load(run / "control.json") for run in (archive, current)]
+    before, after = [load_control(run) for run in (archive, current)]
     assert before.pop("depthcov_coordinates", "legacy") == "legacy"
     assert after.pop("depthcov_coordinates") == "pixel-index"
     assert after.pop("skip_held_out_evaluation") is True
     before.pop("skip_held_out_evaluation", None)
-    for control in (before, after):
-        control.setdefault("log_densification_weight", "dssim")
     assert before == after
     assert before["exposure_ms"] is None and before["exposure_source"] == "evblender_metadata"
     exposures = before["recorded_training_exposure_ms"]
@@ -42,7 +41,7 @@ def validate(archive, current):
 
 def run_map(source, output, modp):
     target = output / "map"
-    config = load(source / "control.json")
+    config = load_control(source)
     result = target / "summary.json"
     if not result.is_file() or not (target / "point_cloud.ply").is_file():
         output.mkdir(parents=True, exist_ok=True)
@@ -52,8 +51,8 @@ def run_map(source, output, modp):
         code = command("scripts.run_modp_control", [
             "--modp", modp, "--manifest", config["manifest"], "--output", target,
             "--width", 0, "--evaluation-width", 0, "--steps", 25, "--pose-opt-steps", 8, "--startup-keyframes", 8,
-            "--pose-update", "paper", "--analytic", "--color-transfer", "gamma22", "--refine-motion", "--motion-adam",
-            "per-camera", "--full-lm", "--lm-residual", "huber_ssim", "--log-densification", "--extra-points", 2600,
+            "--pose-update", "romo", "--analytic", "--color-transfer", "gamma22", "--refine-motion", "--motion-adam",
+            "per-camera", "--full-lm", "--lm-residual", "huber_ssim", "--depth-based-init", "--extra-points", 2600,
             "--depthcov-preserve-aspect", "--full-resolution-optimization", "--keyframe-interval", 0,
             "--skip-held-out-evaluation", "--audit-depthcov-coordinates",
         ], log)

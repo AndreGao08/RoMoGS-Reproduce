@@ -38,12 +38,16 @@ class LogScaleRatioLoss(torch.nn.Module):
         return self.weight * (log_ratios - self.log_limit).clamp_min(0).square().mean()
 
 
-class PaperPoseOptimizer:
+class CameraPoseOptimizer:
     """Optimize each active camera's rotation and world-space center."""
 
     def __init__(self, num_frames, config):
         self.device = config["device"]
-        self.adam_options = {"lr": config["lr"], "weight_decay": config["weight_decay"]}
+        self.lr = config["lr"]
+        self.rot_lr = config.get("rot_lr", self.lr)
+        self.weight_decay = config["weight_decay"]
+        self.anchor_first = config.get("anchor_first", False)
+        self.anchor_index = None
         self.offsets = [None] * num_frames
         self.optimizers = {}
         self.active = set()
@@ -52,9 +56,16 @@ class PaperPoseOptimizer:
     def add_cam(self, camera):
         index = int(camera.cam_idx)
         if self.offsets[index] is None:
-            offset = torch.nn.Parameter(torch.zeros(6, device=self.device))
-            self.offsets[index] = offset
-            self.optimizers[index] = torch.optim.Adam([offset], **self.adam_options)
+            if self.anchor_first and self.anchor_index is None:
+                self.anchor_index = index
+            trainable = index != self.anchor_index
+            shift, angle = (torch.nn.Parameter(torch.zeros(3, device=self.device), requires_grad=trainable)
+                            for _ in range(2))
+            self.offsets[index] = (shift, angle)
+            if trainable:
+                self.optimizers[index] = torch.optim.Adam([
+                    {"params": [shift], "lr": self.lr}, {"params": [angle], "lr": self.rot_lr},
+                ], weight_decay=self.weight_decay)
         camera.set_embeds_trainable(self, index)
         camera.get_pose = partial(self.get_pose, camera)
 
@@ -63,18 +74,20 @@ class PaperPoseOptimizer:
         # available for the map and LM when pose gradients are disabled.
         raw = camera.get_raw_pose()
         index = camera.cam_opt_idx
+        if index == self.anchor_index:
+            return raw.detach().clone()
         offset = self.offsets[index]
         if torch.is_grad_enabled() and camera.opt_pose:
             self.active.add(index)
             return self.transform(offset, raw)
         with torch.no_grad():
             # Inference and autocast can change tensor or precision semantics.
-            if (torch.is_inference_mode_enabled() or raw.is_inference() or offset.is_inference()
+            if (torch.is_inference_mode_enabled() or raw.is_inference() or any(p.is_inference() for p in offset)
                     or torch.is_autocast_enabled() or torch.is_autocast_cpu_enabled()):
                 return self.transform(offset, raw)
             cached = self.frozen_poses.get(index)
             raw_version = raw._version
-            offset_version = offset._version
+            offset_version = tuple(p._version for p in offset)
             if (cached is None or cached[0] is not raw or cached[1] != raw_version
                     or cached[2] is not offset or cached[3] != offset_version):
                 pose = self.transform(offset, raw)
@@ -84,7 +97,7 @@ class PaperPoseOptimizer:
             return pose.clone()
 
     def transform(self, offset, raw):
-        shift, angle = offset.to(raw).split(3)
+        shift, angle = (p.to(raw) for p in offset)
         rotation = raw[:3, :3] @ so3_exp(angle).T
         center = -(raw[:3, :3].T @ raw[:3, 3]) + shift
         transform = torch.cat((rotation, -(rotation @ center[:, None])), dim=1)
@@ -97,7 +110,8 @@ class PaperPoseOptimizer:
             optimizer.zero_grad(set_to_none=True)
         self.active.clear()
 
-class PublicHessianPruning:
+
+class HessianOnlinePruning:
     """Keep one opacity score and one visibility event per optimized keyframe."""
 
     score_key = "romo_opacity_score"
@@ -199,14 +213,14 @@ class PublicHessianPruning:
         self.score = self.observed = None
 
 
-def log_densification_weights(target, rendered, sparse_depth, weighting):
+def depth_based_init_weights(target, rendered, sparse_depth, weighting):
     similarity = ssim_map(rendered, target)
     structure = similarity if weighting == "ssim" else (1 - similarity) / 2
     weights = log_response(target).clamp(0, 1) * structure.clamp(0, 1)
     return weights.masked_fill(sparse_depth.reshape_as(weights) > 0, 0)
 
 
-def use_log_densification(model, weighting="dssim", *, startup=None):
+def use_depth_based_initialization(model, weighting="dssim", *, startup=None):
     """Replace MODP's dense pixel selection while retaining DepthCov and voxel admission."""
     if weighting not in ("dssim", "ssim"):
         raise ValueError(f"Invalid LoG densification weight: {weighting}")
@@ -222,7 +236,7 @@ def use_log_densification(model, weighting="dssim", *, startup=None):
         if render_pkg is not None:
             target = cam.get_gt_image(level)
             rendered = render_pkg["render"].clamp(0, 1)
-            weights = log_densification_weights(target, rendered, cam.get_sparse_depth(level), weighting).flatten()
+            weights = depth_based_init_weights(target, rendered, cam.get_sparse_depth(level), weighting).flatten()
             count = min(int(model.extra_pts_num // (2**level)**1.5), int((weights > 0).sum()))
             dense_pixels = (weights.multinomial(count, replacement=False, generator=random)
                             if count else weights.new_empty(0, dtype=torch.long))
@@ -241,8 +255,9 @@ def use_log_densification(model, weighting="dssim", *, startup=None):
 
 
 @torch.no_grad()
-def refine_public_map(model, camera, reference, color_transfer, iterations, *,
-                      residual_kind="rgb", mode="analytic", samples=5, average_pixels=False):
+def online_lm_refinement(model, camera, reference, color_transfer, iterations, *,
+                         residual_kind="rgb", mode="analytic", samples=5, average_pixels=False):
+    """Apply an accepted full LM update to active Gaussians with the camera frozen."""
     if not model.get_num_gaussians:
         return False
     groups = [group.splats for group in active_groups(model)]
@@ -280,25 +295,28 @@ def basis_from_quaternion(rotation, scale):
     u = q[..., 1:]
     zero = torch.zeros_like(x)
     skew = torch.stack((zero, -z, y, z, zero, -x, -y, x, zero), -1).reshape(-1, 3, 3)
-    I = torch.eye(3, device=q.device, dtype=q.dtype)
-    matrix = ((w.square() - u.square().sum(-1))[:, None, None] * I
+    identity = torch.eye(3, device=q.device, dtype=q.dtype)
+    matrix = ((w.square() - u.square().sum(-1))[:, None, None] * identity
               + 2 * u[..., None] * u[:, None, :] + 2 * w[:, None, None] * skew)
     return matrix * scale[:, None, :]
 
 
-def use_analytic_renderer(gaussian_models, sequence, exposure_override, color_transfer, refine_motion=False,
-                          *, pruning=None, native_static=False, mode="analytic", samples=5,
-                          motion_adam="shared"):
+def attach_exposure_integrated_renderer(
+    gaussian_models, sequence, exposure_override, color_transfer, refine_motion=False, *,
+    pruning=None, native_static=False, mode="analytic", samples=5, motion_adam="shared",
+    motion_lr=0.04, motion_linear_scale=0.008, motion_angular_scale=0.004,
+):
+    """Connect MODP's single/batched rendering to per-camera exposure and velocity."""
     motion = None
     optimizer = None
     if refine_motion:
         if motion_adam == "per-camera":
             # Separate leaves give absent views no gradient and their own Adam step counters.
             motion = [torch.nn.Parameter(torch.zeros(6, device="cuda")) for _ in range(len(sequence))]
-            optimizer = torch.optim.Adam(motion, lr=0.04)
+            optimizer = torch.optim.Adam(motion, lr=motion_lr)
         else:
             motion = torch.nn.Parameter(torch.zeros(len(sequence), 6, device="cuda"))
-            optimizer = torch.optim.Adam([motion], lr=0.04)
+            optimizer = torch.optim.Adam([motion], lr=motion_lr)
     active = ContextVar("active_modp_cameras")
     original_single = gaussian_models.GaussianModel.render_3dgs
     original_batch = gaussian_models.GaussianModel.render_batch_3dgs
@@ -312,8 +330,8 @@ def use_analytic_renderer(gaussian_models, sequence, exposure_override, color_tr
         angular = reference.new_tensor(record.get("angular", sequence.angular[index]))
         if motion is not None and exposure > 0:
             linear_delta, angular_delta = motion[index].split(3)
-            velocity = velocity + (0.008 / exposure) * linear_delta
-            angular = angular + (0.004 / exposure) * angular_delta
+            velocity = velocity + (motion_linear_scale / exposure) * linear_delta
+            angular = angular + (motion_angular_scale / exposure) * angular_delta
         return velocity, angular, exposure
 
     def exposure_camera(cam, world_to_camera, intrinsics, height, width, antialias):

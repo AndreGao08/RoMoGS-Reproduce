@@ -9,6 +9,7 @@ import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save, sim_values
 from scripts.modp.reference_cameras import mapped_camera, read_reference_cameras
+from scripts.modp.run_settings import load_control
 from scripts.run_evblender_modp_iteration_budget import EXPECTED, GAUGE_SUBDIRECTORIES
 from scripts.run_modp_sparse_depth_factorial import matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
@@ -135,7 +136,7 @@ def run(args, scene, target):
             argv.extend(("--fixed-camera", "--fixed-sparse-projection", original, "--audit-adam-budget"))
             if command("scripts.run_modp_control", argv, log):
                 raise RuntimeError(f"{scene} {label}: {log}")
-        control = load(model / "control.json")
+        control = load_control(model)
         assert control.pop("manifest") == str(manifest)
         assert control["exposure_ms"] is None and control["exposure_source"] == "evblender_metadata"
         controls.append(control)

@@ -29,13 +29,13 @@ def database_prefix(source, target, keep_names):
             assert actual_names == keep_names
 
 
-def update_features(database, images, names, intrinsics):
+def update_features(database, images, names, intrinsics, *, threads=4):
     reader = colmap.ImageReaderOptions()
     fx, fy, cx, cy = intrinsics
     reader.camera_params = f"{fx},{fy},{cx + .5},{cy + .5}"
     sift = colmap.SiftExtractionOptions()
     sift.max_num_features = 7000
-    sift.num_threads = 4
+    sift.num_threads = threads
 
     def extract(destination):
         colmap.extract_features(str(destination), str(images), image_list=sorted(names),
@@ -62,7 +62,7 @@ def update_features(database, images, names, intrinsics):
     else:
         extract(database)
     matching = colmap.SiftMatchingOptions()
-    matching.num_threads = 4
+    matching.num_threads = threads
     colmap.match_exhaustive(str(database), sift_options=matching, device=colmap.Device.cpu)
 
 

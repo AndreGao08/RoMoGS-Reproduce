@@ -229,6 +229,64 @@ def read_orb(folder, expected, *, return_selection=False):
     return (*result, selection) if return_selection else result
 
 
+def final_orb_poses(folder, expected):
+    """Match final EuRoC camera-to-world poses (nanoseconds) to training frame IDs."""
+    schedule = np.loadtxt(folder / "frames.tsv", usecols=(0, 1), ndmin=2)
+    if not np.isfinite(schedule).all() or np.any(np.diff(schedule[:, 1]) <= 0):
+        raise ValueError("Invalid ORB frame schedule")
+    ids = schedule[:, 0].astype(int)
+    if not np.array_equal(ids, schedule[:, 0]) or set(ids) != set(expected) or len(set(ids)) != len(ids):
+        raise ValueError("EuRoC export requires a unique training-only schedule")
+    trace = np.loadtxt(folder / "orb_final.euroc", ndmin=2)
+    if trace.shape[1] != 8 or not np.isfinite(trace).all():
+        raise ValueError("Invalid EuRoC pose export")
+    tolerance = max(2e-9, 4 * np.spacing(np.abs(schedule[:, 1]).max()))
+    poses = {}
+    for timestamp, *values in trace:
+        matched = ids[np.isclose(schedule[:, 1], timestamp * 1e-9, rtol=0, atol=tolerance)]
+        if len(matched) != 1 or int(matched[0]) in poses:
+            raise ValueError("EuRoC timestamp does not identify one unique training frame")
+        pose = np.eye(4)
+        pose[:3, :3] = Rotation.from_quat(values[3:]).as_matrix()
+        pose[:3, 3] = values[:3]
+        poses[int(matched[0])] = pose
+    return poses
+
+
+def retriangulate_orb(folder, poses, intrinsics, map_id):
+    """Triangulate shared ORB landmark IDs in the exported trajectory's gauge."""
+    fx, fy, cx, cy = intrinsics
+    rows = np.loadtxt(folder / "orb_final.tracks.tsv", ndmin=2)
+    if rows.shape[1] != 9 or not np.isfinite(rows).all():
+        raise ValueError("Invalid ORB track table (expected frame, map, landmark, XYZ, pixel and octave)")
+    rows = rows[(rows[:, 1] == map_id) & np.isin(rows[:, 0], list(poses))]
+    rows = rows[np.argsort(rows[:, 2], kind="stable")]
+    cameras = {i: np.linalg.inv(p)[:3] for i, p in poses.items()}
+    landmarks = []
+    for track in np.split(rows, np.flatnonzero(np.diff(rows[:, 2])) + 1):
+        if len(np.unique(track[:, 0])) < 2:
+            continue
+        projections = np.stack([cameras[int(i)] for i in track[:, 0]])
+        xy = (track[:, 6:8] - [cx, cy]) / [fx, fy]
+        equations = xy[:, :, None] * projections[:, 2:3] - projections[:, :2]
+        _, _, vh = np.linalg.svd(equations.reshape(-1, 4), full_matrices=False)
+        point = vh[-1]
+        if abs(point[3]) < 1e-10:
+            continue
+        point = point / point[3]
+        local = projections @ point
+        positive = local[:, 2] > 1e-7
+        error = np.linalg.norm((local[:, :2] / np.maximum(local[:, 2:], 1e-7) - xy) * [fx, fy], axis=1)
+        good = positive & (error <= 3 * 1.2 ** track[:, 8])
+        if len(np.unique(track[good, 0])) >= 2:
+            for row in track[good]:
+                landmarks.append([row[0], map_id, *point[:3], *row[6:8]])
+    table = np.asarray(landmarks)
+    if not len(table) or set(table[:, 0]) != set(poses):
+        raise ValueError("Missing consistent multi-view landmarks for an exported camera")
+    return table
+
+
 def choose_depth_samples(xy, z, limit, rng):
     indices = np.rint(xy).astype(int)
     _, unique = np.unique(indices, axis=0, return_index=True)
@@ -301,6 +359,13 @@ def prepare(args):
     else:
         poses, landmarks, maps, states, selection = read_orb(args.tracks, train, return_selection=True)
         tracker = json.loads((args.tracks / "tracker_config.json").read_text())
+        if getattr(args, "use_final_orb_poses", False):
+            if selection["confirmed_active_resets"]:
+                raise ValueError("Post-BA landmark association requires a reset-free capture")
+            final = final_orb_poses(args.tracks, train)
+            poses = {i: final[i] for i in poses if i in final}
+            if len(poses) < 3:
+                raise ValueError("Fewer than three final poses match the selected ORB map")
     requested_frames = getattr(args, "train_frame_ids", None)
     if requested_frames is not None:
         requested = set(requested_frames)
@@ -308,6 +373,10 @@ def prepare(args):
             raise ValueError("Training-frame subset needs at least three valid first-seen poses from one map")
         poses = {i: pose for i, pose in poses.items() if i in requested}
         landmarks = landmarks[np.isin(landmarks[:, 0], list(requested))]
+    if getattr(args, "use_final_orb_poses", False):
+        # A selected landmark must have two supporting observations in the actual input subset.
+        landmarks = retriangulate_orb(args.tracks, poses, intrinsics, maps.most_common(1)[0][0])
+        tracker.update(trajectory="final_euroc", landmarks="retriangulated_multi_view_ORB_tracks")
     use_track_timestamps = getattr(args, "track_timestamps", False)
     if use_track_timestamps:
         schedule = {}
@@ -419,9 +488,14 @@ def prepare(args):
             message += f", DepthCov coverage {100*np.count_nonzero(depth)/depth.size:.1f}%"
         print(message, flush=True)
         records.append(record)
+    if args.known_cameras:
+        frontend = "known-camera diagnostic"
+    elif tracker.get("frontend") == "colmap":
+        frontend = "batch COLMAP on blurry training RGB"
+    else:
+        frontend = "ORB-SLAM3"
     report = {
-        "source": f"{'EvBlender' if args.evblender_metadata else 'Deblur-NeRF'}/{args.scene.name} synthetic motion blur, " + (
-            "known-camera diagnostic, DepthCov" if args.known_cameras else "ORB-SLAM3 and DepthCov"),
+        "source": f"{'EvBlender' if args.evblender_metadata else 'Deblur-NeRF'}/{args.scene.name} synthetic motion blur, {frontend}, DepthCov",
         "intrinsics": intrinsics,
         "depth_scale": 1000,
         "exposure": 0,
@@ -476,6 +550,8 @@ def main():
     pose_source.add_argument("--tracks", type=Path)
     pose_source.add_argument("--known-cameras", action="store_true")
     p_prepare.add_argument("--depth-model", required=True, type=Path)
+    p_prepare.add_argument("--use-final-orb-poses", action="store_true",
+                           help="Use a reset-free --orb-diagnostics capture and re-triangulate tracks at final EuRoC poses")
     p_prepare.add_argument("--depth-std", type=float, default=0.06)
     p_prepare.add_argument("--train-frame-ids", type=int, nargs="+",
                            help="Explicit subset of valid first-seen training frame indices")
@@ -505,6 +581,8 @@ def main():
         if not np.isfinite(args.min_wall_interval_ms) or args.min_wall_interval_ms < 0:
             parser.error("--min-wall-interval-ms must be finite and non-negative")
     if args.action == "prepare":
+        if args.use_final_orb_poses and args.known_cameras:
+            parser.error("--use-final-orb-poses requires --tracks")
         if args.track_timestamps and (args.evblender_metadata or args.known_cameras):
             parser.error("--track-timestamps requires archived ORB tracks on the original 34-view split")
         if args.evblender_metadata:

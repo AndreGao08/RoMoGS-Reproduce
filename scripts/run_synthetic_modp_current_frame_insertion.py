@@ -8,15 +8,14 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
 
 
 def audit(baseline, run, original):
-    specs = [load(folder / "control.json") for folder in (baseline, run)]
-    for config in specs:
-        config.setdefault("log_densification_weight", "dssim")
+    specs = [load_control(folder) for folder in (baseline, run)]
     assert specs[1].pop("current_keyframe_insertion") and specs[0] == specs[1]
     assert specs[0]["skip_held_out_evaluation"]
     configs = [yaml.safe_load((folder / "config.yaml").read_text()) for folder in (baseline, run)]

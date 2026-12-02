@@ -12,6 +12,7 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import fit_scene, hash_file, load, save
+from scripts.modp.run_settings import load_control
 
 
 TEST_IDS = [0, 8, 16, 24, 32]
@@ -153,13 +154,13 @@ class Replay:
 
     def verify_map(self):
         summary = load(self.map / "summary.json")
-        spec = load(self.map / "control.json")
+        spec = load_control(self.map)
         config = yaml.safe_load((self.map / "config.yaml").read_text())
         assert spec["manifest"] == str(self.manifest) and spec["exposure_ms"] == 20
         assert spec["exposure_source"] == "explicit"
-        assert spec["analytic"] and spec["motion_adam"] == "per-camera" and spec["pose_update"] == "paper"
+        assert spec["analytic"] and spec["motion_adam"] == "per-camera" and spec["pose_update"] == "romo"
         assert spec["width"] == spec["evaluation_width"] == 0 and spec["full_resolution_optimization"]
-        assert spec["full_lm"] and spec["lm_residual"] == "huber_ssim" and spec["log_densification"]
+        assert spec["full_lm"] and spec["lm_residual"] == "huber_ssim" and spec["depth_based_init"]
         assert config["Mapper"]["optimization_iters"] == 25
         assert config["Mapper"]["CameraOptimizer"]["pose_opt_steps"] == 8
         assert config["Mapper"]["KFGraph"]["kf_interval"] == 0
@@ -167,10 +168,8 @@ class Replay:
         assert summary["train_frames"] == summary["keyframes"] == len(self.ids)
         if self.output != self.original_output:
             original = self.original_output / "map"
-            base_control = load(original / "control.json")
+            base_control = load_control(original)
             assert spec.pop("depthcov_coordinates", "legacy") == base_control.pop("depthcov_coordinates", "legacy") == "legacy"
-            for control in (spec, base_control):
-                control.setdefault("log_densification_weight", "dssim")
             assert spec == base_control
             original_config = yaml.safe_load((original / "config.yaml").read_text())
             original_config["Results"]["save_dir"] = config["Results"]["save_dir"]
@@ -196,9 +195,9 @@ class Replay:
         code = command("scripts.run_modp_control", [
             "--modp", self.modp, "--manifest", self.manifest, "--output", self.map,
             "--width", 0, "--evaluation-width", 0, "--steps", 25, "--pose-opt-steps", 8,
-            "--startup-keyframes", 8, "--pose-update", "paper", "--analytic",
+            "--startup-keyframes", 8, "--pose-update", "romo", "--analytic",
             "--color-transfer", "gamma22", "--refine-motion", "--motion-adam", "per-camera",
-            "--full-lm", "--lm-residual", "huber_ssim", "--log-densification", "--extra-points", 2600,
+            "--full-lm", "--lm-residual", "huber_ssim", "--depth-based-init", "--extra-points", 2600,
             "--depthcov-preserve-aspect", "--full-resolution-optimization", "--keyframe-interval", 0,
             "--exposure-ms", 20, "--depthcov-coordinates", "legacy", "--skip-held-out-evaluation",
         ], logfile)

@@ -9,6 +9,7 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
@@ -94,11 +95,9 @@ def occupancy_counts(logfile):
 
 
 def verify_map(baseline, run, record, extra):
-    original, updated = [load(directory / "control.json") for directory in (baseline, run)]
-    for control in (original, updated):
-        control.setdefault("log_densification_weight", "dssim")
+    original, updated = [load_control(directory) for directory in (baseline, run)]
     assert original == updated and updated["skip_held_out_evaluation"] and updated["exposure_ms"] == 20
-    assert updated["depthcov_coordinates"] == "pixel-index" and updated["log_densification_weight"] == "dssim"
+    assert updated["depthcov_coordinates"] == "pixel-index" and updated["depth_based_init_weight"] == "dssim"
     configs = [yaml.safe_load((directory / "config.yaml").read_text()) for directory in (baseline, run)]
     for config, candidates in zip(configs, (REFERENCE_BUDGET, extra), strict=True):
         config["Results"].pop("save_dir")

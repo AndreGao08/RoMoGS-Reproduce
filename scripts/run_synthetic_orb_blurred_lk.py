@@ -9,6 +9,7 @@ import yaml
 
 from romo_gs.deblurnerf import official_split
 from scripts.fit_modp_reprojection_gauge import fit_scene, hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.refine_orb_blurred_lk import SOURCE_FILES
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_orb_sharp_feature_control import checked_manifest, geometry
@@ -168,10 +169,9 @@ def run_scene(args, scene, metrics=None, device=None):
             for key in ("held_out_cameras_in_map_coordinates", "physical_reference_paths"):
                 model_scores[key] = {str(idx): row for idx, row in model_scores[key].items()}
             assert model_scores["training_frame_ids"] == frozen["training_frame_ids"] == ids
-            specs = [load(path / "control.json") for path in (Path(baseline["map"]), model)]
+            specs = [load_control(path) for path in (Path(baseline["map"]), model)]
             for spec in specs:
                 spec.pop("manifest")
-                spec.setdefault("log_densification_weight", "dssim")
             assert specs[0] == specs[1]
             configs = [yaml.safe_load((path / "config.yaml").read_text()) for path in (Path(baseline["map"]), model)]
             for config in configs:

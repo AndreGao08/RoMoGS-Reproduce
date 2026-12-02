@@ -8,6 +8,7 @@ import numpy as np
 import yaml
 
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save
+from scripts.modp.run_settings import load_control
 from scripts.run_modp_sparse_depth_factorial import SCENES, matched_map_arguments
 from scripts.run_synthetic_rgb_orb_triplets import command, move_partial
 from scripts.score_evblender_event_frontend import pair_views, score_arm
@@ -104,9 +105,7 @@ def materialize(recipient, donor, root, ids):
 
 
 def check_mapping(original, new, derived_manifest):
-    old, current = [load(folder / "control.json") for folder in (original, new)]
-    for control in (old, current):
-        control.setdefault("log_densification_weight", "dssim")
+    old, current = [load_control(folder) for folder in (original, new)]
     assert current.pop("manifest") == str(derived_manifest)
     old.pop("manifest")
     assert old == current

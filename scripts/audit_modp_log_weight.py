@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 from romo_gs.losses import log_response, ssim_map
-from romo_gs.modp_render_control import log_densification_weights, use_log_densification
+from romo_gs.modp_render_control import depth_based_init_weights, use_depth_based_initialization
 from scripts.fit_modp_reprojection_gauge import save
 
 
@@ -52,7 +52,7 @@ def audit():
 
     checked = {}
     for weighting in ("dssim", "ssim"):
-        weights = log_densification_weights(target, rendered, sparse, weighting)
+        weights = depth_based_init_weights(target, rendered, sparse, weighting)
         fitted, mismatched = float(weights[intact].sum()), float(weights[inverted].sum())
         assert weights[16, 16] == weights[16, 64] == 0
         if weighting == "dssim":
@@ -62,7 +62,7 @@ def audit():
         else:
             assert fitted > 1 and mismatched == 0
         model, startup = Model(), []
-        calls = use_log_densification(model, weighting, startup=startup)
+        calls = use_depth_based_initialization(model, weighting, startup=startup)
         rng = torch.random.get_rng_state()
         assert model.add_new_gaussians(Camera()) is None
         assert torch.equal(rng, torch.random.get_rng_state())

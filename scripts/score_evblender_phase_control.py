@@ -12,16 +12,16 @@ from romo_gs.run import Metrics, average, save_rgb
 from romo_gs.sequence import Sequence
 from scripts.fit_modp_reprojection_gauge import hash_file, load, save, sim_values
 from scripts.modp.reference_cameras import mapped_camera, read_reference_cameras, verify_held_out_cameras
+from scripts.modp.run_settings import load_control
 from scripts.score_modp_reprojection_gauge import load_model, render_model
 
 
 def score(scene, baseline, gauge_path, phase_root, metrics, device):
     target = phase_root / scene
     candidate = target / "map"
-    control = load(baseline / "control.json")
-    changed = load(candidate / "control.json")
+    control = load_control(baseline)
+    changed = load_control(candidate)
     for option in (control, changed):
-        option.setdefault("log_densification_weight", "dssim")
         option.setdefault("depthcov_coordinates", "legacy")
     assert changed.pop("skip_held_out_evaluation")
     manifest_path = Path(control["manifest"])

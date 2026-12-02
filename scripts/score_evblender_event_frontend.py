@@ -12,12 +12,13 @@ from romo_gs.run import Metrics, average, save_rgb
 from romo_gs.sequence import Sequence
 from scripts.fit_modp_reprojection_gauge import fit_scene, hash_file, load, save, sim_values
 from scripts.modp.reference_cameras import mapped_camera, read_reference_cameras, verify_held_out_cameras
+from scripts.modp.run_settings import load_control
 from scripts.score_modp_reprojection_gauge import load_model, render_model
 
 
 def score_arm(run, gauge_path, output, metrics, device, *, scoring_manifest=None,
               allow_training_pose_override=False):
-    options = load(run / "control.json")
+    options = load_control(run)
     model_manifest = Path(options["manifest"])
     manifest_path = model_manifest if scoring_manifest is None else Path(scoring_manifest)
     metadata = load(manifest_path)
@@ -87,10 +88,9 @@ def verify_matched_backend(left, right):
     for spec in configs:
         spec["Results"].pop("save_dir")
     assert configs[0] == configs[1]
-    controls = [load(p / "control.json") for p in (left, right)]
+    controls = [load_control(p) for p in (left, right)]
     exposures = []
     for control in controls:
-        control.setdefault("log_densification_weight", "dssim")
         control.setdefault("depthcov_coordinates", "legacy")
         control.pop("manifest")
         control.pop("skip_held_out_evaluation", None)

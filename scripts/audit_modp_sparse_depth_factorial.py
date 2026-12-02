@@ -13,7 +13,7 @@ import torch.nn.functional as F
 
 from romo_gs.depthcov import modp_depthcov_boundary, query_preserving_aspect, use_modp_depth_history
 from romo_gs.geometry import project_parameters
-from romo_gs.modp_render_control import use_analytic_renderer
+from romo_gs.modp_render_control import attach_exposure_integrated_renderer
 from scripts.fit_modp_reprojection_gauge import save
 from scripts.modp.observed_sparse_depth import measured_coordinates, modp_valid, native_coordinates, rasterize_sparse
 
@@ -168,7 +168,7 @@ def renderer_smoke():
     model = type("ScopeFixture", (), {"render_3dgs": native_render, "render_batch_3dgs": native_render})
     vendor = SimpleNamespace(GaussianModel=model, rasterization=lambda *a, **k: None)
     seq = SimpleNamespace(records=[{"split":"train"}], velocity=[[0,0,0]], angular=[[0,0,0]], exposure=0.)
-    use_analytic_renderer(vendor, seq, 0., "gamma22")
+    attach_exposure_integrated_renderer(vendor, seq, 0., "gamma22")
     with patch.object(modp_render_control, "project_parameters", intercept):
         try:
             model().render_3dgs(SimpleNamespace(cam_idx=0))

@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 import torch
 
 from romo_gs.deblurnerf import read_orb
-from romo_gs.modp_render_control import PaperPoseOptimizer
+from romo_gs.modp_render_control import CameraPoseOptimizer
 
 
 def pose(values):
@@ -83,8 +83,7 @@ class RevisionTimeline:
         return latest
 
 
-
-class RevisionPoseOptimizer(PaperPoseOptimizer):
+class RevisionPoseOptimizer(CameraPoseOptimizer):
     """Keep Adam in its original basis while expressing its pose delta in the current world axes."""
 
     def __init__(self, num_frames, config):
@@ -96,7 +95,7 @@ class RevisionPoseOptimizer(PaperPoseOptimizer):
         if index < 0:
             return
         offset = self.offsets[index]
-        change = offset.new_tensor(world_rotation)
+        change = offset[0].new_tensor(world_rotation)
         old = self.world_basis.get(id(offset))
         self.world_basis[id(offset)] = change if old is None else change @ old
         self.frozen_poses.pop(index, None)
@@ -104,7 +103,7 @@ class RevisionPoseOptimizer(PaperPoseOptimizer):
     def transform(self, offset, raw):
         basis = self.world_basis.get(id(offset))
         if basis is not None:
-            offset = (offset.reshape(2, 3) @ basis.T).reshape(6)
+            offset = tuple(basis @ value for value in offset)
         return super().transform(offset, raw)
 
 

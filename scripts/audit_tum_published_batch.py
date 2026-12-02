@@ -7,6 +7,8 @@ from statistics import mean
 
 import yaml
 
+from scripts.modp.run_settings import load_control
+
 
 SCENES = ("fr1-desk", "fr2-xyz", "fr3-office")
 METRICS = ("psnr", "ssim", "lpips")
@@ -20,7 +22,7 @@ def load(path):
 
 def measure_run(run):
     summary = load(run / "summary.json")
-    control = load(run / "control.json")
+    control = load_control(run)
     config = yaml.safe_load((run / "config.yaml").read_text())
     mapper = config["Mapper"]
     if (mapper["optimization_iters"] != 25 or mapper["use_multi_reso"]
@@ -66,7 +68,7 @@ def measure_run(run):
         "opacity_prune_interval": mapper["prune_interval"],
         "hessian_prune_interval": hessian_interval or mapper["prune_interval"],
         **{key: control[key] for key in ("analytic", "native_static", "color_transfer", "exposure_ms",
-                                         "refine_motion", "full_lm", "lm_residual", "log_densification",
+                                         "refine_motion", "full_lm", "lm_residual", "depth_based_init",
                                          "hessian_prune_ratio")},
     }
     return {
