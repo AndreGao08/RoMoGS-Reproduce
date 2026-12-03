@@ -6,29 +6,22 @@
 #include <stdexcept>
 #include <thread>
 #include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
 #include "System.h"
-#include "MapPoint.h"
-#ifdef ROMO_FRAME_MAP_SNAPSHOT
 #include "FrameMapSnapshot.h"
-#endif
 
 int main(int argc, char** argv) {
     if (argc < 6) {
-        std::cerr << "Usage: romo_orb vocabulary.txt camera.yaml frames.tsv poses.tsv landmarks.tsv [clahe] [--realtime] [--min-wall-interval-ms number] [--diagnostics prefix]\n";
+        std::cerr << "Usage: romo_orb vocabulary.txt camera.yaml frames.tsv poses.tsv landmarks.tsv "
+                     "[--min-wall-interval-ms number] [--diagnostics prefix] "
+                     "[--report-loop-events]\n";
         return 2;
     }
-    bool contrast = false;
-    bool realtime = false;
     double min_wall_interval_ms = 0.;
+    bool report_loop_events = false;
     std::string diagnostics;
     for (int i = 6; i < argc; ++i) {
         const std::string option = argv[i];
-        if (option == "clahe") {
-            contrast = true;
-        } else if (option == "--realtime") {
-            realtime = true;
-        } else if (option == "--min-wall-interval-ms" && i + 1 < argc) {
+        if (option == "--min-wall-interval-ms" && i + 1 < argc) {
             const std::string value = argv[++i];
             try {
                 std::size_t used = 0;
@@ -39,6 +32,8 @@ int main(int argc, char** argv) {
                 std::cerr << "--min-wall-interval-ms requires a finite nonnegative duration\n";
                 return 2;
             }
+        } else if (option == "--report-loop-events") {
+            report_loop_events = true;
         } else if (option == "--diagnostics" && i + 1 < argc && diagnostics.empty()) {
             diagnostics = argv[++i];
         } else {
@@ -47,8 +42,9 @@ int main(int argc, char** argv) {
         }
     }
     cv::setNumThreads(2);
-    auto clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
     ORB_SLAM3::System slam(argv[1], argv[2], ORB_SLAM3::System::MONOCULAR, false);
+    if (report_loop_events)
+        ORB_SLAM3::Verbose::SetTh(ORB_SLAM3::Verbose::VERBOSITY_NORMAL);
     std::ifstream frames(argv[3]);
     std::ofstream poses(argv[4]);
     std::ofstream landmarks(argv[5]);
@@ -86,9 +82,6 @@ int main(int argc, char** argv) {
     bool mapped = false;
     std::string line;
     auto next = std::chrono::steady_clock::now();
-    auto origin = next;
-    double first_time = 0;
-    bool first_frame = true;
     while (std::getline(frames, line)) {
         const auto first = line.find('\t');
         const auto second = line.find('\t', first + 1);
@@ -102,22 +95,8 @@ int main(int argc, char** argv) {
         auto image = cv::imread(path, cv::IMREAD_COLOR);
         if (image.empty())
             throw std::runtime_error("Could not read " + path);
-        if (contrast) {
-            cv::cvtColor(image, image, cv::COLOR_BGR2GRAY);
-            clahe->apply(image, image);
-        }
-        if (realtime) {
-            if (first_frame) {
-                origin = std::chrono::steady_clock::now();
-                first_time = time;
-                first_frame = false;
-            }
-            const auto elapsed = std::chrono::duration<double>(time - first_time);
-            std::this_thread::sleep_until(origin + std::chrono::duration_cast<std::chrono::steady_clock::duration>(elapsed));
-        } else {
-            std::this_thread::sleep_until(next);
-            next = std::chrono::steady_clock::now() + std::chrono::milliseconds(33);
-        }
+        std::this_thread::sleep_until(next);
+        next = std::chrono::steady_clock::now() + std::chrono::milliseconds(33);
         if (min_wall_interval_ms > 0) {
             if (have_delivery)
                 std::this_thread::sleep_until(last_delivery + min_wall_interval);
@@ -129,16 +108,12 @@ int main(int argc, char** argv) {
             const auto elapsed = std::chrono::duration<double>(last_delivery - first_delivery);
             wall_times << index << '\t' << time << '\t' << elapsed.count() << '\n';
         }
-#ifdef ROMO_FRAME_MAP_SNAPSHOT
         ORB_SLAM3::FrameMapSnapshot snapshot;
         const auto returned_pose = [&] {
             ORB_SLAM3::ScopedFrameMapSnapshot capture(snapshot);
             return slam.TrackMonocular(image, time, {}, path);
         }();
         const auto world_from_camera = (snapshot.available ? snapshot.world_to_camera : returned_pose).inverse();
-#else
-        const auto world_from_camera = slam.TrackMonocular(image, time, {}, path).inverse();
-#endif
         const int state = slam.GetTrackingState();
 #ifdef ROMO_FRAME_MAP_GENERATIONS
         generations << index << '\t' << time << '\t' << state << '\t' << snapshot.map_id << '\t'
@@ -159,30 +134,10 @@ int main(int argc, char** argv) {
                                 << z << '\t' << u << '\t' << v << '\t' << octave << '\n';
             }
         };
-#ifdef ROMO_FRAME_MAP_SNAPSHOT
         for (const auto& point : snapshot.points) {
             map = point.map_id;
             write_landmark(point.point_id, point.x, point.y, point.z, point.u, point.v, point.octave);
         }
-#else
-        const auto points = slam.GetTrackedMapPoints();
-        const auto pixels = slam.GetTrackedKeyPointsUn();
-        for (std::size_t k = 0; k < std::min(points.size(), pixels.size()); ++k) {
-            auto* point = points[k];
-            if (!point || point->isBad() || !point->GetMap())
-                continue;
-            auto id = static_cast<int>(point->GetMap()->GetId());
-            if (map < 0)
-                map = id;
-            if (id != map)
-                continue;
-            const auto world = point->GetWorldPos();
-            if (!world.allFinite())
-                continue;
-            write_landmark(point->mnId, world.x(), world.y(), world.z(), pixels[k].pt.x,
-                           pixels[k].pt.y, pixels[k].octave);
-        }
-#endif
 #ifdef ROMO_FRAME_MAP_GENERATIONS
         if (map >= 0 && map != snapshot.map_id)
             throw std::runtime_error("ORB locked landmark map disagrees with the map generation snapshot");
@@ -194,7 +149,11 @@ int main(int argc, char** argv) {
               << position.x() << '\t' << position.y() << '\t' << position.z() << '\t'
               << q.x() << '\t' << q.y() << '\t' << q.z() << '\t' << q.w() << '\n';
     }
+    if (report_loop_events)
+        std::this_thread::sleep_for(std::chrono::seconds(2));
     slam.Shutdown();
-    if (!diagnostics.empty() && mapped)
+    if (!diagnostics.empty() && mapped) {
         slam.SaveTrajectoryEuRoC(diagnostics + ".euroc");
+        slam.SaveKeyFrameTrajectoryEuRoC(diagnostics + ".keyframes.euroc");
+    }
 }

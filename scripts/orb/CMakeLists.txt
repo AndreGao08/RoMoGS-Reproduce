@@ -11,8 +11,13 @@ add_executable(romo_orb track.cpp)
 target_compile_options(romo_orb PRIVATE -march=native)
 target_include_directories(romo_orb PRIVATE "${ORB_SLAM3}" "${ORB_SLAM3}/include"
     "${ORB_SLAM3}/include/CameraModels" "${ORB_SLAM3}/Thirdparty/Sophus" ${Pangolin_INCLUDE_DIRS})
-if(EXISTS "${ORB_SLAM3}/include/FrameMapSnapshot.h")
-    target_compile_definitions(romo_orb PRIVATE ROMO_FRAME_MAP_SNAPSHOT)
+if(NOT EXISTS "${ORB_SLAM3}/include/FrameMapSnapshot.h")
+    message(FATAL_ERROR "Build the pinned ORB-SLAM3 with the frame snapshot patches first")
 endif()
 target_link_libraries(romo_orb PRIVATE "${ORB_SLAM3}/lib/libORB_SLAM3.so" Eigen3::Eigen
     ${OpenCV_LIBS} ${Pangolin_LIBRARIES})
+
+find_package(Ceres REQUIRED)
+add_executable(romo_orb_ba global_ba.cpp)
+target_compile_features(romo_orb_ba PRIVATE cxx_std_17)
+target_link_libraries(romo_orb_ba PRIVATE Ceres::ceres)

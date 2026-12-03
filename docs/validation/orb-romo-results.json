@@ -1,0 +1,939 @@
+{
+  "benchmark": "Deblur-NeRF Synthetic",
+  "paper": "arXiv:2610.24605v1, Table 1",
+  "paper_table1": [
+    {
+      "method": "Deblurring 3DGS",
+      "psnr": 24.174,
+      "ssim": 0.768,
+      "lpips": 0.097,
+      "gaussians": 168837
+    },
+    {
+      "method": "BAGS",
+      "psnr": 24.606,
+      "ssim": 0.767,
+      "lpips": 0.09,
+      "gaussians": 141271
+    },
+    {
+      "method": "GSOM",
+      "psnr": 22.895,
+      "ssim": 0.775,
+      "lpips": 0.274,
+      "gaussians": 121553
+    },
+    {
+      "method": "CoMoGaussian",
+      "psnr": 23.65,
+      "ssim": 0.748,
+      "lpips": 0.102,
+      "gaussians": 55845
+    },
+    {
+      "method": "BAD-Gaussians（参考上限）",
+      "psnr": 28.367,
+      "ssim": 0.903,
+      "lpips": 0.055,
+      "gaussians": 261602
+    },
+    {
+      "method": "RoMo-GS",
+      "psnr": 25.148,
+      "ssim": 0.799,
+      "lpips": 0.179,
+      "gaussians": 75813
+    }
+  ],
+  "protocol": {
+    "test_ids": [
+      0,
+      8,
+      16,
+      24,
+      32
+    ],
+    "front_end_views": 34,
+    "arrivals": 67,
+    "global_ba_passes": 2,
+    "training_views_per_scene": 29,
+    "test_camera": "native ORB",
+    "seed": 7,
+    "repeat_seed": 17,
+    "global_refinement_steps": 400,
+    "pose_update": "romo",
+    "anchor_first_pose": true,
+    "pose_lr": 0.00015,
+    "pose_rot_lr": 7.5e-05,
+    "pose_opt_steps": 25,
+    "pose_orb_weight": 0.02,
+    "offline_refine_pose": false,
+    "lm_enabled": false,
+    "hessian_pruning_enabled": false
+  },
+  "scenes": {
+    "Cozy2Room": {
+      "scene_id": "blurcozy2room",
+      "online": {
+        "psnr": 29.24420623779297,
+        "ssim": 0.914833128452301,
+        "lpips": 0.0575621485710144,
+        "gaussians": 81333
+      },
+      "refined": {
+        "psnr": 29.32407455444336,
+        "ssim": 0.9189378619194031,
+        "lpips": 0.05365899130702019,
+        "gaussians": 81333
+      },
+      "refined_seed17": {
+        "psnr": 29.278251266479494,
+        "ssim": 0.9186403155326843,
+        "lpips": 0.05336805284023285,
+        "gaussians": 81413
+      },
+      "train_rmse": {
+        "initial": {
+          "center": 0.007975754543775977,
+          "rotation_deg": 0.3094254630762658,
+          "center_span_percent": 0.832357292457271
+        },
+        "optimized": {
+          "center": 0.006449569630914217,
+          "rotation_deg": 0.269876121453785,
+          "center_span_percent": 0.6730831905668014
+        }
+      },
+      "capture": {
+        "path": "runs/orb34-ba-poseopt/reverse/4000_b0_500/blurcozy2room",
+        "sha256": {
+          "orb_final.euroc": "1b8999195c20a52abd1aa5da0bd4935146784fb9cb1c5d6dfa2c0812cdc2f1b8",
+          "orb_final.tracks.tsv": "d0038d548988652298123a084db8498523a3a16eee417501110b76833041c46a",
+          "frames.tsv": "90fb123248bac0cc38a75726369e9f048f1085ff69700ad57184c341676c75ea"
+        },
+        "replay_check": {
+          "raw_pose_max": 0.0,
+          "normalized_pose_max": 5.551115123125783e-16,
+          "exact_landmark_files": 29,
+          "exact_npz_arrays": 58,
+          "pruned": 13041,
+          "prior_pruned": 13041
+        }
+      },
+      "refined_ply_sha256": "4fef4b69adef57052503092ea85ea60eefbfdf21cc6b4d8df6efd935f6e887ad",
+      "per_view": {
+        "online": [
+          {
+            "dataset_index": 0,
+            "psnr": 28.276775360107422,
+            "ssim": 0.8970357775688171,
+            "lpips": 0.06163075938820839
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 30.335371017456055,
+            "ssim": 0.934356153011322,
+            "lpips": 0.04724351689219475
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 30.156614303588867,
+            "ssim": 0.9403190016746521,
+            "lpips": 0.04621189087629318
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 29.518306732177734,
+            "ssim": 0.9252509474754333,
+            "lpips": 0.05328025668859482
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 27.933963775634766,
+            "ssim": 0.8772037625312805,
+            "lpips": 0.07944431900978088
+          }
+        ],
+        "refined": [
+          {
+            "dataset_index": 0,
+            "psnr": 28.284976959228516,
+            "ssim": 0.9022443890571594,
+            "lpips": 0.05693042278289795
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 30.79513168334961,
+            "ssim": 0.9402065277099609,
+            "lpips": 0.04147779941558838
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 30.096954345703125,
+            "ssim": 0.9432373642921448,
+            "lpips": 0.04447558522224426
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 29.41287612915039,
+            "ssim": 0.928230345249176,
+            "lpips": 0.05066743865609169
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 28.030433654785156,
+            "ssim": 0.8807706832885742,
+            "lpips": 0.07474371045827866
+          }
+        ]
+      }
+    },
+    "Factory": {
+      "scene_id": "blurfactory",
+      "online": {
+        "psnr": 20.13215446472168,
+        "ssim": 0.5933031797409057,
+        "lpips": 0.3004939615726471,
+        "gaussians": 80781
+      },
+      "refined": {
+        "psnr": 20.350422286987303,
+        "ssim": 0.6049378991127015,
+        "lpips": 0.28564290404319764,
+        "gaussians": 80781
+      },
+      "refined_seed17": {
+        "psnr": 18.789564514160155,
+        "ssim": 0.4927725434303284,
+        "lpips": 0.42379390001296996,
+        "gaussians": 81158
+      },
+      "train_rmse": {
+        "initial": {
+          "center": 0.11760865069025929,
+          "rotation_deg": 1.6613086211811832,
+          "center_span_percent": 4.511743867259625
+        },
+        "optimized": {
+          "center": 0.11512383401051673,
+          "rotation_deg": 1.6221087252627584,
+          "center_span_percent": 4.416420467575206
+        }
+      },
+      "capture": {
+        "path": "runs/orb34-ba-poseopt/reverse/4000_b1_1000/blurfactory",
+        "sha256": {
+          "orb_final.euroc": "cc6499f3045387fd5c973039bcd692aa9a06542849295c731346b97f872ae67a",
+          "orb_final.tracks.tsv": "9a131e6d1cb5c59c3420acd4517f72e5fac9d7fa80a5bfee57044b8d5f99663c",
+          "frames.tsv": "75a362eea64a943b563d948ae5b4f05f5fc81d3b76e93db5744ef2df7fd9db10"
+        },
+        "replay_check": {
+          "raw_pose_max": 0.0,
+          "normalized_pose_max": 4.440892098500626e-16,
+          "exact_landmark_files": 29,
+          "exact_npz_arrays": 58,
+          "pruned": 12018,
+          "prior_pruned": 12018
+        }
+      },
+      "refined_ply_sha256": "b297511cfc11eeb79c68e0b4681941d22511e4d76e4133cefa98badd2957af1b",
+      "per_view": {
+        "online": [
+          {
+            "dataset_index": 0,
+            "psnr": 18.804101943969727,
+            "ssim": 0.5116795897483826,
+            "lpips": 0.32517698407173157
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 20.159278869628906,
+            "ssim": 0.5927844047546387,
+            "lpips": 0.2865656912326813
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 20.47705078125,
+            "ssim": 0.6154645681381226,
+            "lpips": 0.2940015494823456
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 21.098007202148438,
+            "ssim": 0.6286908984184265,
+            "lpips": 0.3002983629703522
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 20.122333526611328,
+            "ssim": 0.6178964376449585,
+            "lpips": 0.2964272201061249
+          }
+        ],
+        "refined": [
+          {
+            "dataset_index": 0,
+            "psnr": 18.772737503051758,
+            "ssim": 0.5153157711029053,
+            "lpips": 0.31535959243774414
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 20.499324798583984,
+            "ssim": 0.6042118668556213,
+            "lpips": 0.2706899642944336
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 20.950450897216797,
+            "ssim": 0.6384567618370056,
+            "lpips": 0.2735719382762909
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 21.416656494140625,
+            "ssim": 0.6462841629981995,
+            "lpips": 0.28218698501586914
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 20.11294174194336,
+            "ssim": 0.6204209327697754,
+            "lpips": 0.2864060401916504
+          }
+        ]
+      }
+    },
+    "Pool": {
+      "scene_id": "blurpool",
+      "online": {
+        "psnr": 28.29281578063965,
+        "ssim": 0.8071305394172669,
+        "lpips": 0.14904631972312926,
+        "gaussians": 78079
+      },
+      "refined": {
+        "psnr": 28.68368911743164,
+        "ssim": 0.8215959906578064,
+        "lpips": 0.1392342656850815,
+        "gaussians": 78079
+      },
+      "refined_seed17": {
+        "psnr": 28.88126907348633,
+        "ssim": 0.8239521980285645,
+        "lpips": 0.13414540588855745,
+        "gaussians": 78391
+      },
+      "train_rmse": {
+        "initial": {
+          "center": 0.004635428278077564,
+          "rotation_deg": 0.15569150405507035,
+          "center_span_percent": 0.42579178470076756
+        },
+        "optimized": {
+          "center": 0.002131766528598324,
+          "rotation_deg": 0.12781122548247884,
+          "center_span_percent": 0.19581549326736278
+        }
+      },
+      "capture": {
+        "path": "runs/orb34-ba-poseopt/reverse/4000_b1_500/blurpool",
+        "sha256": {
+          "orb_final.euroc": "8ed1e87a6b5492e57238e2793252fd761852cc80b27459a774817ebcef8f8a3b",
+          "orb_final.tracks.tsv": "a2d37b9d57a931c7c275d290abcb11ae3174a00a95a09df12419125435250db7",
+          "frames.tsv": "e50d3d25ad1a9cd374b3471358dc2edf398ba876b663668a88e3f154a280c913"
+        },
+        "replay_check": {
+          "raw_pose_max": 0.0,
+          "normalized_pose_max": 3.3306690738754696e-16,
+          "exact_landmark_files": 29,
+          "exact_npz_arrays": 58,
+          "pruned": 7043,
+          "prior_pruned": 7043
+        }
+      },
+      "refined_ply_sha256": "b27e21065af3f03f8b8fcb83a6577c976fb373e1fd196b6511e4f14dbbe8d30f",
+      "per_view": {
+        "online": [
+          {
+            "dataset_index": 0,
+            "psnr": 29.8127384185791,
+            "ssim": 0.849467396736145,
+            "lpips": 0.13659781217575073
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 24.9364013671875,
+            "ssim": 0.6597500443458557,
+            "lpips": 0.16476792097091675
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 28.825225830078125,
+            "ssim": 0.8451428413391113,
+            "lpips": 0.13114356994628906
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 29.23684310913086,
+            "ssim": 0.8509796261787415,
+            "lpips": 0.14981667697429657
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 28.652870178222656,
+            "ssim": 0.8303127884864807,
+            "lpips": 0.16290561854839325
+          }
+        ],
+        "refined": [
+          {
+            "dataset_index": 0,
+            "psnr": 29.993459701538086,
+            "ssim": 0.8565853834152222,
+            "lpips": 0.1307123750448227
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 25.219192504882812,
+            "ssim": 0.6777478456497192,
+            "lpips": 0.15321899950504303
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 29.348337173461914,
+            "ssim": 0.859033465385437,
+            "lpips": 0.12218271195888519
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 29.74249267578125,
+            "ssim": 0.8673686981201172,
+            "lpips": 0.13679887354373932
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 29.11496353149414,
+            "ssim": 0.8472445607185364,
+            "lpips": 0.15325836837291718
+          }
+        ]
+      }
+    },
+    "Tanabata": {
+      "scene_id": "blurtanabata",
+      "online": {
+        "psnr": 24.147444915771484,
+        "ssim": 0.8190358638763428,
+        "lpips": 0.12470452785491944,
+        "gaussians": 92798
+      },
+      "refined": {
+        "psnr": 24.425661087036133,
+        "ssim": 0.830726146697998,
+        "lpips": 0.11390617787837982,
+        "gaussians": 92798
+      },
+      "refined_seed17": {
+        "psnr": 24.52150688171387,
+        "ssim": 0.8324631094932556,
+        "lpips": 0.11456858366727829,
+        "gaussians": 93121
+      },
+      "train_rmse": {
+        "initial": {
+          "center": 0.05836904512686303,
+          "rotation_deg": 0.2978874941868209,
+          "center_span_percent": 1.238299002720838
+        },
+        "optimized": {
+          "center": 0.04105654915708427,
+          "rotation_deg": 0.25632020500237557,
+          "center_span_percent": 0.8710144866320321
+        }
+      },
+      "capture": {
+        "path": "runs/orb34-ba-poseopt/reverse-repeat2/4000_b1_1000/blurtanabata",
+        "sha256": {
+          "orb_final.euroc": "0569cfa511c78e571b85fcff08a58b1b313414870331f699cf8b535a8c40a138",
+          "orb_final.tracks.tsv": "c781d7ad9094f7042ac935ab3b2aeef219a77f9480ed1b5349e0926d4d30655e",
+          "frames.tsv": "353f87e1de21992321a5af16ffbe778672989b1b78144b55e29f1cdabc836fb0"
+        },
+        "replay_check": {
+          "raw_pose_max": 0.0,
+          "normalized_pose_max": 3.3306690738754696e-16,
+          "exact_landmark_files": 29,
+          "exact_npz_arrays": 58,
+          "pruned": 18206,
+          "prior_pruned": 18206
+        }
+      },
+      "refined_ply_sha256": "959ef59ae089541a2b3d56bc8689a74215e54fec6693ecba41a8b572076305b5",
+      "per_view": {
+        "online": [
+          {
+            "dataset_index": 0,
+            "psnr": 25.10598373413086,
+            "ssim": 0.8425871133804321,
+            "lpips": 0.10668426007032394
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 24.02691650390625,
+            "ssim": 0.8189977407455444,
+            "lpips": 0.12243351340293884
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 24.594039916992188,
+            "ssim": 0.8378533720970154,
+            "lpips": 0.11555369943380356
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 23.61447525024414,
+            "ssim": 0.800247073173523,
+            "lpips": 0.13039185106754303
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 23.395809173583984,
+            "ssim": 0.795494019985199,
+            "lpips": 0.1484593152999878
+          }
+        ],
+        "refined": [
+          {
+            "dataset_index": 0,
+            "psnr": 24.97211456298828,
+            "ssim": 0.8449726104736328,
+            "lpips": 0.10162562131881714
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 24.605937957763672,
+            "ssim": 0.8367491364479065,
+            "lpips": 0.10795912891626358
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 24.6593017578125,
+            "ssim": 0.8438643217086792,
+            "lpips": 0.11062787473201752
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 24.00286865234375,
+            "ssim": 0.8157930970191956,
+            "lpips": 0.11851020902395248
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 23.88808250427246,
+            "ssim": 0.8122515678405762,
+            "lpips": 0.1308080554008484
+          }
+        ]
+      }
+    },
+    "Wine": {
+      "scene_id": "blurwine",
+      "online": {
+        "psnr": 23.72532958984375,
+        "ssim": 0.8135291695594787,
+        "lpips": 0.13909010589122772,
+        "gaussians": 90731
+      },
+      "refined": {
+        "psnr": 23.977279281616212,
+        "ssim": 0.8239069581031799,
+        "lpips": 0.12773881256580352,
+        "gaussians": 90731
+      },
+      "refined_seed17": {
+        "psnr": 24.204352569580077,
+        "ssim": 0.8283201098442078,
+        "lpips": 0.12099781185388565,
+        "gaussians": 90842
+      },
+      "train_rmse": {
+        "initial": {
+          "center": 0.013440537504727013,
+          "rotation_deg": 0.09061090960864554,
+          "center_span_percent": 0.36975688089525477
+        },
+        "optimized": {
+          "center": 0.00838643455722574,
+          "rotation_deg": 0.055614995421082516,
+          "center_span_percent": 0.2307156155489593
+        }
+      },
+      "capture": {
+        "path": "runs/orb34-ba-poseopt/reverse/4000_b1_500/blurwine",
+        "sha256": {
+          "orb_final.euroc": "df67ed21d85ac28049ba734701ebf86c563c46417cfe7077b0a438004bd8c6b9",
+          "orb_final.tracks.tsv": "918e59f21be44b56c4b3db6945a300d50a98efd0a51bbd24cf26b3d3c7ef63f1",
+          "frames.tsv": "1bc624d3fbb496888a1f89ac1d6b54bbfed0549c6d00deee7edf8daee7cb51c4"
+        },
+        "replay_check": {
+          "raw_pose_max": 0.0,
+          "normalized_pose_max": 1.4432899320127035e-15,
+          "exact_landmark_files": 29,
+          "exact_npz_arrays": 58,
+          "pruned": 15470,
+          "prior_pruned": 15470
+        }
+      },
+      "refined_ply_sha256": "c33aa83c964b9743fcfb2378bbd1fcf8944d2b8406a9d235bed7cc4208a44a96",
+      "per_view": {
+        "online": [
+          {
+            "dataset_index": 0,
+            "psnr": 24.391036987304688,
+            "ssim": 0.8193424344062805,
+            "lpips": 0.13107158243656158
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 24.165916442871094,
+            "ssim": 0.8186112642288208,
+            "lpips": 0.12675264477729797
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 23.820816040039062,
+            "ssim": 0.822558581829071,
+            "lpips": 0.12437811493873596
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 23.583293914794922,
+            "ssim": 0.8187109231948853,
+            "lpips": 0.1385294646024704
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 22.665584564208984,
+            "ssim": 0.7884226441383362,
+            "lpips": 0.1747187227010727
+          }
+        ],
+        "refined": [
+          {
+            "dataset_index": 0,
+            "psnr": 24.43828773498535,
+            "ssim": 0.8229840993881226,
+            "lpips": 0.12457368522882462
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 24.709732055664062,
+            "ssim": 0.834430456161499,
+            "lpips": 0.11463075876235962
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 23.85352897644043,
+            "ssim": 0.8290089964866638,
+            "lpips": 0.11663740128278732
+          },
+          {
+            "dataset_index": 24,
+            "psnr": 23.82898712158203,
+            "ssim": 0.8293763399124146,
+            "lpips": 0.12606094777584076
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 23.05586051940918,
+            "ssim": 0.8037348985671997,
+            "lpips": 0.15679126977920532
+          }
+        ]
+      }
+    }
+  },
+  "means": {
+    "online": {
+      "psnr": 25.108390197753906,
+      "ssim": 0.7895663762092591,
+      "lpips": 0.1541794127225876,
+      "gaussians": 84744.4
+    },
+    "refined": {
+      "psnr": 25.35222526550293,
+      "ssim": 0.8000209712982178,
+      "lpips": 0.14403623029589654,
+      "gaussians": 84744.4
+    },
+    "refined_seed17": {
+      "psnr": 25.134988861083986,
+      "ssim": 0.7792296552658081,
+      "lpips": 0.16937475085258483,
+      "gaussians": 84985
+    }
+  },
+  "mean_train_rmse": {
+    "initial": {
+      "center": 0.04040588322874057,
+      "rotation_deg": 0.5029847984215972,
+      "center_span_percent": 1.4755897656067514
+    },
+    "optimized": {
+      "center": 0.034629630776867856,
+      "rotation_deg": 0.4663462545244961,
+      "center_span_percent": 1.2774098507180722
+    }
+  },
+  "two_seed_mean_refined_psnr": 25.24360706329346,
+  "verification": {
+    "frozen_map_rescore_max_abs_delta_per_scene": {
+      "blurcozy2room": {
+        "online": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        },
+        "refined": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      },
+      "blurfactory": {
+        "online": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        },
+        "refined": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      },
+      "blurpool": {
+        "online": {
+          "psnr": 7.62939453125e-06,
+          "ssim": 2.980232238769531e-07,
+          "lpips": 7.301568984985352e-07
+        },
+        "refined": {
+          "psnr": 5.7220458984375e-06,
+          "ssim": 5.960464477539062e-07,
+          "lpips": 7.599592208862305e-07
+        }
+      },
+      "blurtanabata": {
+        "online": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        },
+        "refined": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      },
+      "blurwine": {
+        "online": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        },
+        "refined": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      }
+    },
+    "factory_retraining": {
+      "online": {
+        "archive": {
+          "psnr": 20.13215446472168,
+          "ssim": 0.5933031797409057,
+          "lpips": 0.3004939615726471
+        },
+        "replay": {
+          "psnr": 20.156918716430663,
+          "ssim": 0.595275366306305,
+          "lpips": 0.30229920744895933
+        },
+        "mean_delta": {
+          "psnr": 0.024764251708983664,
+          "ssim": 0.0019721865653992143,
+          "lpips": 0.0018052458763122559
+        },
+        "archive_gaussians": 80781,
+        "replay_gaussians": 80850,
+        "replay_per_view_delta": [
+          {
+            "dataset_index": 0,
+            "psnr": 0.04045295715332031,
+            "ssim": 0.0022995471954345703,
+            "lpips": -0.0023382604122161865
+          },
+          {
+            "dataset_index": 8,
+            "psnr": 0.046474456787109375,
+            "ssim": 0.004239439964294434,
+            "lpips": 0.0018187165260314941
+          },
+          {
+            "dataset_index": 16,
+            "psnr": 0.020267486572265625,
+            "ssim": 0.003595590591430664,
+            "lpips": 0.00014135241508483887
+          },
+          {
+            "dataset_index": 24,
+            "psnr": -0.00748443603515625,
+            "ssim": 0.00026869773864746094,
+            "lpips": -0.004056721925735474
+          },
+          {
+            "dataset_index": 32,
+            "psnr": 0.024110794067382812,
+            "ssim": -0.0005423426628112793,
+            "lpips": 0.013461142778396606
+          }
+        ],
+        "archive_rescore_max_abs_delta": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      },
+      "refined": {
+        "archive": {
+          "psnr": 20.350422286987303,
+          "ssim": 0.6049378991127015,
+          "lpips": 0.28564290404319764
+        },
+        "replay": {
+          "psnr": 20.31412467956543,
+          "ssim": 0.6046731472015381,
+          "lpips": 0.2890967667102814
+        },
+        "mean_delta": {
+          "psnr": -0.03629760742187216,
+          "ssim": -0.0002647519111633745,
+          "lpips": 0.0034538626670837513
+        },
+        "archive_gaussians": 80781,
+        "replay_gaussians": 80850,
+        "replay_per_view_delta": [
+          {
+            "dataset_index": 0,
+            "psnr": -0.00400543212890625,
+            "ssim": -0.0011864304542541504,
+            "lpips": 0.00196152925491333
+          },
+          {
+            "dataset_index": 8,
+            "psnr": -0.02158355712890625,
+            "ssim": -5.167722702026367e-05,
+            "lpips": 0.003031909465789795
+          },
+          {
+            "dataset_index": 16,
+            "psnr": -0.002353668212890625,
+            "ssim": 0.002091825008392334,
+            "lpips": 0.0018565356731414795
+          },
+          {
+            "dataset_index": 24,
+            "psnr": -0.08820915222167969,
+            "ssim": -0.0016889572143554688,
+            "lpips": 0.0020980536937713623
+          },
+          {
+            "dataset_index": 32,
+            "psnr": -0.06533622741699219,
+            "ssim": -0.0004885196685791016,
+            "lpips": 0.008321285247802734
+          }
+        ],
+        "archive_rescore_max_abs_delta": {
+          "psnr": 0.0,
+          "ssim": 0.0,
+          "lpips": 0.0
+        }
+      },
+      "pose_freeze_verification": {
+        "training_uids": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          33
+        ],
+        "online_above_2e_6_updates": 28,
+        "global_pose_max_abs_export_difference": 0.0,
+        "post_refinement_camera_visits": 2000,
+        "online_ply_sha256": "25d0ef7930a98bf6715f450eff5fa3bdc77b37e9d839f405a7c00d5120596410",
+        "refined_ply_sha256": "21a5e55ac7d5850f0cae072082c050d20e7bcc62e17edcf70aefdbe854cfedc0"
+      }
+    },
+    "fresh_image_only_wine": {
+      "seed": 7,
+      "evaluation_camera": "native_orb",
+      "runs": [
+        {
+          "online": {
+            "psnr": 23.735486602783205,
+            "ssim": 0.8131073951721192,
+            "lpips": 0.14288321137428284,
+            "gaussians": 89845
+          },
+          "refined": {
+            "psnr": 23.991576766967775,
+            "ssim": 0.8247075915336609,
+            "lpips": 0.13081127852201463,
+            "gaussians": 89845
+          }
+        },
+        {
+          "online": {
+            "psnr": 23.65836067199707,
+            "ssim": 0.8097944855690002,
+            "lpips": 0.14146256148815156,
+            "gaussians": 91083
+          },
+          "refined": {
+            "psnr": 23.832860946655273,
+            "ssim": 0.8188038110733032,
+            "lpips": 0.12986571937799454,
+            "gaussians": 91083
+          }
+        }
+      ]
+    }
+  }
+}

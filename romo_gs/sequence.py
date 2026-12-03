@@ -5,10 +5,37 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy.spatial.transform import Rotation, Slerp
+from scipy.spatial.transform import Rotation
 import torch
 
 from .geometry import Camera
+from .protocol import TEST_IDS, TRAIN_IDS
+
+
+def verify_tracking_only_holdout(manifest, root):
+    """Validate the 34-frame tracking protocol before any mapper opens an image."""
+    if not manifest.get("tracker", {}).get("track_all_frames"):
+        return
+    audit = manifest["training_isolation"]
+    records = manifest["frames"]
+    ids = [row["dataset_index"] for row in records]
+    train = {row["dataset_index"] for row in records if row["split"] == "train"}
+    test = {row["dataset_index"] for row in records if row["split"] == "test"}
+    depths = {row["dataset_index"] for row in records if "depth" in row}
+    if (test != set(TEST_IDS) or train != set(TRAIN_IDS)
+            or len(train | test) != len(ids) or len(set(ids)) != len(ids)
+            or train != set(audit["training_frame_ids"]) or test != set(audit["held_out_frame_ids"])
+            or not set(audit["landmark_observation_frame_ids"]) <= train
+            or depths != set(audit["depth_cache_frame_ids"]) or not depths <= train):
+        raise ValueError("34-frame capture has inconsistent training/held-out observation provenance")
+    sharp_paths = {(root / row[key]).resolve() for row in records if row["split"] == "test"
+                   for key in ("rgb", "reference") if row.get(key)}
+    for row in records:
+        if row["split"] == "test" and any(key in row for key in ("landmarks", "depth", "velocity", "angular")):
+            raise ValueError("A held-out frame carries training-only observations")
+        if row["split"] == "train" and any((root / row[key]).resolve() in sharp_paths
+                                           for key in ("rgb", "reference", "depth", "landmarks") if row.get(key)):
+            raise ValueError("A training record points to a held-out image")
 
 
 @dataclass(frozen=True)
@@ -20,22 +47,6 @@ class Observation:
     depth: torch.Tensor | None
     landmarks: torch.Tensor | None
     reference: torch.Tensor | None
-
-
-def rows(path):
-    return [line.split() for line in path.read_text().splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
-
-
-def tum_trajectory(path):
-    trajectory = np.loadtxt(path, ndmin=2)
-    if trajectory.shape[1] != 8 or not np.isfinite(trajectory).all():
-        raise ValueError("Expected finite TUM poses (timestamp tx ty tz qx qy qz qw)")
-    ordered = trajectory[np.argsort(trajectory[:, 0], kind="stable")]
-    _, first = np.unique(ordered[:, 0], return_index=True)
-    if len(first) < 2:
-        raise ValueError("Expected at least two distinct TUM pose timestamps")
-    return ordered[first]
 
 
 def rgb_image(path):
@@ -112,6 +123,7 @@ class Sequence:
     @classmethod
     def manifest(cls, path, exposure=None):
         doc = json.loads(path.read_text())
+        verify_tracking_only_holdout(doc, path.parent)
         if exposure is not None:
             for frame in doc["frames"]:
                 if frame.get("split") != "test":
@@ -119,41 +131,6 @@ class Sequence:
         return cls(path.parent, doc["frames"], doc["intrinsics"],
                    doc.get("exposure", 0.0), doc.get("depth_scale", 1.0),
                    doc.get("source", "manifest"))
-
-    @classmethod
-    def rgbd(cls, root, exposure, pose_path=None, intrinsics=None, depth_scale=5000):
-        root = Path(root)
-        pose_path = Path(pose_path) if pose_path else root / "groundtruth.txt"
-        calibration = np.loadtxt(root / "calibration.txt").tolist() if intrinsics is None else intrinsics
-        poses = tum_trajectory(pose_path)
-        pose_times = poses[:, 0]
-        interp = Slerp(pose_times, Rotation.from_quat(poses[:, 4:8]))
-        if (root / "associated.txt").exists():
-            pairs = [(float(t), rgb, depth) for t, rgb, _, depth in rows(root / "associated.txt")]
-        else:
-            depths = sorted((float(t), file) for t, file in rows(root / "depth.txt"))
-            times = np.array([t for t, _ in depths])
-            pairs = []
-            for t, rgb in rows(root / "rgb.txt"):
-                time = float(t)
-                near = int(np.argmin(np.abs(times - time)))
-                if abs(times[near] - time) <= 0.02:
-                    pairs.append((time, rgb, depths[near][1]))
-        pairs.sort()
-        records = []
-        for timestamp, rgb, depth in pairs:
-            t = float(np.clip(timestamp, pose_times[0], pose_times[-1]))
-            if abs(timestamp - t) > 0.02:
-                continue
-            next_pose = min(np.searchsorted(pose_times, t, side="right"), len(pose_times) - 1)
-            prev_pose = max(0, next_pose - 1)
-            if min(abs(t - pose_times[prev_pose]), abs(t - pose_times[next_pose])) > 0.05:
-                continue
-            c2w = np.eye(4)
-            c2w[:3, :3] = interp(t).as_matrix()
-            c2w[:3, 3] = [np.interp(t, pose_times, poses[:, component]) for component in (1, 2, 3)]
-            records.append({"timestamp": timestamp, "rgb": rgb, "depth": depth, "c2w": c2w})
-        return cls(root, records, calibration, exposure, depth_scale, f"RGB-D with {pose_path.name}")
 
     def __len__(self):
         return len(self.records)
