@@ -9,7 +9,7 @@ from .geometry import so3_exp
 class CameraPoseOptimizer:
     """Optimize each active camera's rotation and world-space center."""
 
-    def __init__(self, num_frames, config, *, orb_observations=None, orb_weight=0.):
+    def __init__(self, num_frames, config):
         self.device = config["device"]
         self.lr = config["lr"]
         self.rot_lr = config.get("rot_lr", self.lr)
@@ -20,9 +20,6 @@ class CameraPoseOptimizer:
         self.optimizers = {}
         self.active = set()
         self.frozen_poses = {}
-        self.orb_observations = orb_observations
-        self.orb_weight = orb_weight
-        self.orb_active_raw = {}
 
     def add_cam(self, camera):
         index = int(camera.cam_idx)
@@ -50,8 +47,6 @@ class CameraPoseOptimizer:
         offset = self.offsets[index]
         if torch.is_grad_enabled() and camera.opt_pose:
             self.active.add(index)
-            if self.orb_observations is not None:
-                self.orb_active_raw[index] = raw.detach()
             return self.transform(offset, raw)
         with torch.no_grad():
             # Inference and autocast can change tensor or precision semantics.
@@ -76,28 +71,8 @@ class CameraPoseOptimizer:
         transform = torch.cat((rotation, -(rotation @ center[:, None])), dim=1)
         return torch.cat((transform, raw[3:]), dim=0)
 
-    def _add_orb_gradients(self, indices):
-        with torch.enable_grad():
-            losses = []
-            parameters = []
-            for index in indices:
-                offset = self.offsets[index]
-                raw = self.orb_active_raw[index]
-                losses.append(self.orb_observations.loss(index, self.transform(offset, raw)))
-                parameters.extend(offset)
-            gradients = torch.autograd.grad(self.orb_weight * torch.stack(losses).mean(), parameters)
-        for parameter, gradient in zip(parameters, gradients):
-            if parameter.grad is None:
-                parameter.grad = gradient
-            else:
-                parameter.grad.add_(gradient)
-
     def step(self):
-        indices = sorted(self.active)
-        if self.orb_observations is not None and indices:
-            self._add_orb_gradients(indices)
-            self.orb_active_raw.clear()
-        for index in indices:
+        for index in sorted(self.active):
             optimizer = self.optimizers[index]
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)

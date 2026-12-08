@@ -133,8 +133,6 @@ if "release 12.1," not in nvcc:
 PY
 fi
 
-# Keep system Ceres and its glog/gflags ABI in the same prefix even when
-# Python is supplied by an active Conda environment.
 native_prefix=(-DCMAKE_PREFIX_PATH="${ROMO_CMAKE_PREFIX_PATH:-/usr}")
 cmake -S "$pangolin" -B "$pangolin/build" -DCMAKE_BUILD_TYPE=Release "${native_prefix[@]}" \
     -DBUILD_EXAMPLES=OFF -DBUILD_TOOLS=OFF -DBUILD_PANGOLIN_PYTHON=OFF
@@ -147,7 +145,6 @@ cmake -S "$orb" -B "$orb/build" -DCMAKE_BUILD_TYPE=Release "${native_prefix[@]}"
 cmake --build "$orb/build" --target g2o --parallel "$jobs"
 cmake --build "$orb/build" --target ORB_SLAM3 --parallel "$jobs"
 cmake -S "$repo/scripts/orb" -B "$vendor/orb-bridge" -DCMAKE_BUILD_TYPE=Release "${native_prefix[@]}" \
-    -U Ceres_DIR -U glog_DIR -U gflags_DIR \
     -DORB_SLAM3="$orb" -DPangolin_DIR="$pangolin_config"
 cmake --build "$vendor/orb-bridge" --parallel "$jobs"
 if [[ $mode == --native-only ]]; then

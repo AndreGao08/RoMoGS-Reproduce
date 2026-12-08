@@ -1,53 +1,42 @@
-# ORB-SLAM3 + RoMo-GS 验证结果
+# Native ORB-SLAM3 RoMo-GS validation
 
-**表 1　Deblur-NeRF Synthetic 五场景均值**
+Seed 7. The forward tracker visited frames 0–33 in each scene. The evaluation covers 24 of 25 held-out sharp views. The mapper triangulated landmarks from covered training views and normalized their median depth in the first training camera to 2.
 
-| 方法 | PSNR ↑ | SSIM ↑ | LPIPS ↓ | 高斯数 |
-|---|---:|---:|---:|---:|
-| 论文 · Deblurring 3DGS | 24.174 | 0.768 | 0.097 | 168,837 |
-| 论文 · BAGS | 24.606 | 0.767 | 0.090 | 141,271 |
-| 论文 · GSOM | 22.895 | 0.775 | 0.274 | 121,553 |
-| 论文 · CoMoGaussian | 23.650 | 0.748 | 0.102 | 55,845 |
-| 论文 · BAD-Gaussians（参考上限） | 28.367 | 0.903 | 0.055 | 261,602 |
-| 论文 · RoMo-GS | 25.148 | 0.799 | 0.179 | 75,813 |
-| 本实现 · ORB-SLAM3 + RoMo-GS（纯在线建图） | 25.108 | 0.790 | 0.154 | 84,744 |
-| 本实现 · ORB-SLAM3 + RoMo-GS（含 400 步全局精修） | 25.352 | 0.800 | 0.144 | 84,744 |
+## Frozen-map image quality
 
-两行均用原生 ORB 相机评测全部 25/25 个清晰留出视角。双向 ORB 追踪与两轮纯 ORB 全局 BA 离线使用全部 34 帧，“纯在线”指建图后端。
+Native scores use the exported ORB camera. Fitted scores use the same sharp image to fit and score each camera independently, holding the map fixed. Adam minimizes 0.8 L1 + 0.2 (1 − SSIM) at reduction factors 12, 4, 2 and 1. The fit retains the checkpoint with the lowest full-resolution loss, including the initial pose.
 
-每场的路标重三角化、DepthCov 与 3DGS 联合优化只用 29 张模糊训练图。
+Scores average covered views within each scene, then weight scenes equally. Mapping time is cumulative through each snapshot. Evaluation time covers all scored views in a scene.
 
-含精修配置的独立种子 17 复测为 25.135 / 0.779 / 0.169，两种子平均 PSNR 为 25.244 dB。
+| Stage | Scene | Gaussians | Map s | Native PSNR | SSIM | LPIPS | Eval s | Fitted PSNR | SSIM | LPIPS | Eval s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| online | blurcozy2room | 71,193 | 164.5 | 26.547 | 0.877 | 0.067 | 0.16 | 29.621 | 0.920 | 0.060 | 6.75 |
+| online | blurfactory | 69,733 | 173.8 | 20.084 | 0.594 | 0.292 | 0.01 | 20.832 | 0.632 | 0.287 | 4.82 |
+| online | blurpool | 71,431 | 164.4 | 23.859 | 0.665 | 0.294 | 0.02 | 26.138 | 0.759 | 0.235 | 6.37 |
+| online | blurtanabata | 84,073 | 191.7 | 18.735 | 0.586 | 0.258 | 0.01 | 20.998 | 0.712 | 0.225 | 7.36 |
+| online | blurwine | 86,448 | 184.8 | 23.368 | 0.799 | 0.150 | 0.01 | 24.021 | 0.818 | 0.146 | 6.85 |
+| online | **Mean** | 76,576 | 175.8 | 22.519 | 0.704 | 0.212 | 0.04 | 24.322 | 0.768 | 0.191 | 6.43 |
+| refined | blurcozy2room | 71,193 | 182.5 | 26.672 | 0.882 | 0.060 | 0.01 | 30.199 | 0.928 | 0.052 | 6.69 |
+| refined | blurfactory | 69,733 | 194.5 | 20.290 | 0.606 | 0.277 | 0.01 | 21.122 | 0.648 | 0.272 | 5.01 |
+| refined | blurpool | 71,431 | 180.2 | 24.314 | 0.683 | 0.272 | 0.02 | 26.861 | 0.784 | 0.207 | 6.42 |
+| refined | blurtanabata | 84,073 | 213.4 | 19.328 | 0.613 | 0.223 | 0.02 | 22.453 | 0.772 | 0.180 | 7.11 |
+| refined | blurwine | 86,448 | 205.1 | 23.640 | 0.810 | 0.136 | 0.01 | 24.403 | 0.830 | 0.132 | 6.83 |
+| refined | **Mean** | 76,576 | 195.2 | 22.849 | 0.719 | 0.194 | 0.01 | 25.008 | 0.793 | 0.169 | 6.41 |
 
-**表 2　联合优化后逐场结果（种子 7，含全局精修）**
+RoMo-GS reports five-scene means of 25.148 dB PSNR, 0.799 SSIM, 0.179 LPIPS and 75,813 Gaussians. [Paper Table 1](https://arxiv.org/html/2610.24605v1#S4.T1)
 
-| 场景 | Sharp PSNR ↑ | SSIM ↑ | LPIPS ↓ | 高斯数 | 训练光心 RMSE（场景单位）初始 → 优化后 | 训练旋转 RMSE（°）初始 → 优化后 |
-|---|---:|---:|---:|---:|---:|---:|
-| Cozy2Room | 29.324 | 0.919 | 0.054 | 81,333 | 0.0080 → 0.0064 | 0.3094 → 0.2699 |
-| Factory | 20.350 | 0.605 | 0.286 | 80,781 | 0.1176 → 0.1151 | 1.6613 → 1.6221 |
-| Pool | 28.684 | 0.822 | 0.139 | 78,079 | 0.0046 → 0.0021 | 0.1557 → 0.1278 |
-| Tanabata | 24.426 | 0.831 | 0.114 | 92,798 | 0.0584 → 0.0411 | 0.2979 → 0.2563 |
-| Wine | 23.977 | 0.824 | 0.128 | 90,731 | 0.0134 → 0.0084 | 0.0906 → 0.0556 |
-| 五场均值 | 25.352 | 0.800 | 0.144 | 84,744 | 0.0404 → 0.0346 | 0.5030 → 0.4663 |
+## Training pose RMSE
 
-## 计算口径
+Each trajectory receives its own robust Sim(3) alignment on covered training cameras. Center RMSE is a percentage of the bounding-box diagonal of all official training centers. Rotation RMSE is in degrees.
 
-每场先对五张清晰图等权平均，再对五场等权平均，高斯数取场景平均后四舍五入。表 2 的位姿误差在建图结束后对 29 个训练相机相对数据集参考轨迹作相似变换对齐后计算；光心用该场参考坐标的单位。两个 RMSE 在五场均下降。主线运行仅读取图像与单独提供的内参，原生图像评分也只用 ORB 相机。两种子沿用同一批 ORB 录制，考察建图随机性。
+| Scene | Train / test | Initial center % | Online center % | Refined center % | Initial ° | Online ° | Refined ° |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| blurcozy2room | 28 / 5 | 0.9879 | 0.6962 | 0.6962 | 0.3240 | 0.2513 | 0.2513 |
+| blurfactory | 27 / 4 | 4.6243 | 4.3944 | 4.3944 | 1.7239 | 1.6643 | 1.6643 |
+| blurpool | 29 / 5 | 2.3290 | 1.6259 | 1.6259 | 1.3246 | 1.2096 | 1.2096 |
+| blurtanabata | 29 / 5 | 4.5168 | 4.0240 | 4.0240 | 0.9215 | 0.8618 | 0.8618 |
+| blurwine | 29 / 5 | 0.3763 | 0.1556 | 0.1556 | 0.0928 | 0.0334 | 0.0334 |
 
-## 前端与后端配置
+blurfactory lacks a native test pose for frame 0.
 
-每场 34 张图按 0–33、32–0 送入 ORB。五张留出清晰图可用于前端跟踪及两轮全局重投影 BA。第二轮之前剔除高残差观测，之后仅用 29 帧模糊图的观测重新三角化建图路标。五场均使用 4000 个 ORB 特征和 FAST 12/5。历史录制中 Factory、Tanabata 每次送帧等待 1000 ms，其余 500 ms；Cozy2Room 关闭标定单应初始化，其余开启。Tanabata 的归档输入来自重复录制；异步跟踪从头采集时可能生成不同轨迹。
-
-所有场景共用同一套后端。首个训练相机固定，位姿平移和旋转学习率分别为 0.00015、0.000075，每个优化窗口最多更新相机 25 步。训练 ORB 重投影损失的权重为 0.02，其梯度只更新位姿；模糊图像损失同时优化位姿、曝光运动与地图。在线快照写出后，400 步全局精修只更新曝光运动和高斯参数。两阶段的测试相机与高斯数量相同。
-
-## 复核与重放
-
-机器可读文件保留每场、逐视角分数、训练误差、归档地图及原始录制的 SHA-256。新入口支持 `--captures DIR` 重放同名场景子目录下的原始 ORB 录制。五场重放后，原始坐标下相机矩阵与历史结果逐项相同；每场的 29 份训练路标与 58 个二维/三维观测数组也逐项相同。
-
-用新评分器重渲染五场的在线与精修地图（共 50 个视角），逐图最大绝对差为 PSNR 0.000008 dB、SSIM 0.00000030、LPIPS 0.00000076。
-
-本机使用同一历史输入重新训练 Factory，在线为 20.157 dB，精修后为 20.314 dB（历史 20.350 dB）。28 台非锚定训练相机发生更新，400 步精修期间全部 29 台训练相机保持原位。表 1 和表 2 保留已验证的历史五场结果。
-
-另用仅含 Wine 图像的目录两次从头运行完整入口，每次重新生成 ORB 录制、训练路标与地图。相同建图种子 7 下，两次的在线 / 含精修 PSNR 分别为 23.735 / 23.992 dB 和 23.658 / 23.833 dB，五个原生留出视角均成功评分。
-
-[完整精度与录制指纹](orb-romo-results.json)
+The full-precision results include physical frame IDs, per-view scores, camera matrices and aligned pose errors. [Results JSON](orb-romo-results.json)

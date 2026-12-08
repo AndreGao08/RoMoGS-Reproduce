@@ -9,20 +9,36 @@ from scipy.spatial.transform import Rotation
 import torch
 
 from .geometry import Camera
-from .protocol import TEST_IDS, TRAIN_IDS
+from .protocol import FRAME_COUNT, TEST_IDS, TRAIN_IDS
+
+
+def covered_split(manifest):
+    """Map compact sequence slots back to the official physical train/test split."""
+    physical = manifest.get("physical_dataset_indices")
+    if (not physical or physical != sorted(set(physical)) or not set(physical) <= set(range(FRAME_COUNT))
+            or [r.get("physical_dataset_index") for r in manifest["frames"]] != physical):
+        raise ValueError("Invalid physical frame IDs in the native capture")
+    train = tuple(i for i, frame in enumerate(physical) if frame in TRAIN_IDS)
+    test = tuple(i for i, frame in enumerate(physical) if frame in TEST_IDS)
+    if ([physical[i] for i in train] != manifest["physical_train_ids"]
+            or [physical[i] for i in test] != manifest["physical_test_ids"]):
+        raise ValueError("Physical frame IDs disagree with the official split")
+    return train, test
 
 
 def verify_tracking_only_holdout(manifest, root):
     """Validate the 34-frame tracking protocol before any mapper opens an image."""
-    if not manifest.get("tracker", {}).get("track_all_frames"):
-        return
+    tracker = manifest.get("tracker", {})
+    if not tracker.get("track_all_frames") or tracker.get("schedule") != list(range(FRAME_COUNT)):
+        raise ValueError("Mapping requires a single forward 34-frame ORB capture")
     audit = manifest["training_isolation"]
     records = manifest["frames"]
     ids = [row["dataset_index"] for row in records]
     train = {row["dataset_index"] for row in records if row["split"] == "train"}
     test = {row["dataset_index"] for row in records if row["split"] == "test"}
     depths = {row["dataset_index"] for row in records if "depth" in row}
-    if (test != set(TEST_IDS) or train != set(TRAIN_IDS)
+    train_ids, test_ids = covered_split(manifest)
+    if (test != set(test_ids) or train != set(train_ids)
             or len(train | test) != len(ids) or len(set(ids)) != len(ids)
             or train != set(audit["training_frame_ids"]) or test != set(audit["held_out_frame_ids"])
             or not set(audit["landmark_observation_frame_ids"]) <= train
@@ -36,6 +52,7 @@ def verify_tracking_only_holdout(manifest, root):
         if row["split"] == "train" and any((root / row[key]).resolve() in sharp_paths
                                            for key in ("rgb", "reference", "depth", "landmarks") if row.get(key)):
             raise ValueError("A training record points to a held-out image")
+    return train_ids, test_ids
 
 
 @dataclass(frozen=True)
@@ -98,6 +115,8 @@ class Sequence:
             for index in np.flatnonzero(scaled):
                 records[index] = dict(records[index], c2w=transforms[index].tolist())
         self.records = records
+        self.train_ids = tuple(i for i, r in enumerate(records) if r.get("split") == "train")
+        self.test_ids = tuple(i for i, r in enumerate(records) if r.get("split") == "test")
         if not np.isfinite(self.timestamps).all():
             raise ValueError("Frame timestamps must be finite")
         self.rotations, self.centers = transforms[:, :3, :3], transforms[:, :3, 3]

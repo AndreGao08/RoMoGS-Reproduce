@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 import json
@@ -26,13 +25,12 @@ from .exposure_mapping import (
     online_lm_refinement,
     use_depth_based_initialization,
 )
-from .protocol import TEST_IDS, TRAIN_IDS
+from .protocol import TRAIN_IDS
 from .sequence import Sequence, verify_tracking_only_holdout
 
 ONLINE_DIR = "online-before-global"
 EXPOSURE_SECONDS = .020
 GLOBAL_STEPS = 400
-POSE_ORB_WEIGHT = .02
 COLOR_TRANSFER = "encoded"
 SNAPSHOT_FILES = ("point_cloud.ply", "tracked_info.json", "control.json", "config.yaml")
 
@@ -44,19 +42,17 @@ def write_json(path, data):
 def load_native_sequence(path):
     """Validate a frozen native-ORB split without opening its RGB or depth files."""
     doc = json.loads(path.read_text())
-    if not doc.get("tracker", {}).get("track_all_frames"):
-        raise ValueError("The Deblur-NeRF mapping protocol requires a 34-frame ORB capture")
-    verify_tracking_only_holdout(doc, path.parent)
+    train, test = verify_tracking_only_holdout(doc, path.parent)
     rows = doc["frames"]
     native = doc.get("orb_test_poses", {})
     poses = native.get("c2w", {})
-    if native.get("source") != "orb" or set(poses) != {str(i) for i in TEST_IDS}:
-        raise ValueError("Expected the five original ORB test cameras")
-    if [r["dataset_index"] for r in rows] != list(range(34)):
-        raise ValueError("Expected all 34 physical frames in capture order")
+    if native.get("source") != "orb" or set(poses) != {str(i) for i in test}:
+        raise ValueError("Expected the original ORB test cameras for every covered test frame")
+    if [r["dataset_index"] for r in rows] != list(range(len(train) + len(test))):
+        raise ValueError("Expected consecutive sequence slots in capture order")
     for row in rows:
         frame = row["dataset_index"]
-        if frame in TEST_IDS:
+        if frame in test:
             if (row["split"] != "test" or row["exposure"] != 0 or not row.get("reference")
                     or not np.array_equal(row["c2w"], poses[str(frame)])):
                 raise ValueError(f"Frame {frame} is not the frozen native-ORB test camera")
@@ -68,11 +64,11 @@ def load_native_sequence(path):
 
 
 class TrainingFrames:
-    """MODP dataset adapter that exposes only the 29 blurred RGB frames."""
+    """MODP dataset adapter restricted to covered blurred training frames."""
 
     def __init__(self, sequence):
         self.seq = sequence
-        self.indices = TRAIN_IDS
+        self.indices = sequence.train_ids
         self.get_vignette = None
         self.dataset = self
 
@@ -102,16 +98,17 @@ class TrainingFrames:
         return (self.camera(i) for i in self.indices)
 
 
-def mapping_config(modp, output):
-    """Configure the common P2g optimizer in MODP's internal learning-rate units."""
+def mapping_config(modp, output, *, pose_lr=1.5e-4, pose_rot_lr=7.5e-5, pose_opt_steps=25,
+                   optimization_iters=100):
+    """Configure the photometric optimizer in MODP's internal learning-rate units."""
     config = yaml.safe_load((modp / "configs/aria/orb_tracking/aria_base.yaml").read_text())
     config["Results"]["save_dir"] = str(output)
     config["Dataset"] = {}
     model, mapper, loss = (config[k] for k in ("Model", "Mapper", "Loss"))
-    mapper.update(scene_exposure_gain=1., optimization_iters=100, use_multi_reso=False)
+    mapper.update(scene_exposure_gain=1., optimization_iters=optimization_iters, use_multi_reso=False)
     mapper["KFGraph"].update(global_window_size=8, kf_interval=0)
-    mapper["CameraOptimizer"].update(use_camera_opt=True, pose_opt_steps=25, lr=1.5e-4,
-                                     rot_lr=7.5e-5, anchor_first=True)
+    mapper["CameraOptimizer"].update(use_camera_opt=True, pose_opt_steps=pose_opt_steps, lr=pose_lr,
+                                     rot_lr=pose_rot_lr, anchor_first=True)
     mapper["post_refinement"]["max_steps"] = 0
     model["extra_pts_num"] = 2600
     model["DepthCovEstimator"]["model_path"] = str(modp / "DepthCov-Modified/models/scannet.ckpt")
@@ -119,29 +116,29 @@ def mapping_config(modp, output):
     init = model["init_gaussian_config"]
     means = 2.4e-4 / (model["scene_scale"] * batch_scale)
     init.update(means_lr_init=means, means_lr_final=means, opacities_lr=.05 / batch_scale)
-    loss.update(min_scale_ratio=10., lambda_g=1., g_loss_type="log_ratio")
+    loss.update(color_loss_type="l1", lambda_ssim=.2, use_tonemap=False,
+                lambda_depth=0., lambda_distortion=0., lambda_normal=0., lambda_normal_reg=0.,
+                min_scale_ratio=10., lambda_g=1., g_loss_type="log_ratio")
     return config
 
 
-def save_control(output, manifest, observations, pose_orb, mapper, seed, full_lm, hessian_prune_ratio):
-    from scripts.modp.pose_orb_observations import HUBER_PIXELS
-
+def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
+                 sequence, global_steps, post_refine_pose):
     cfg = mapper.configs
     pose = cfg["Mapper"]["CameraOptimizer"]
     control = dict(
-        protocol="P2g", manifest=str(manifest), manifest_sha256=sha256(manifest.read_bytes()).hexdigest(),
-        seed=seed, training_dataset_indices=list(TRAIN_IDS), test_dataset_indices=list(TEST_IDS),
+        protocol="native_orb_photometric", manifest=str(manifest),
+        manifest_sha256=sha256(manifest.read_bytes()).hexdigest(),
+        seed=seed, training_dataset_indices=list(sequence.train_ids), test_dataset_indices=list(sequence.test_ids),
         held_out_camera_source="native_orb", analytic=True, width=0, color_transfer=COLOR_TRANSFER,
-        exposure_ms=20., exposure_source="30 Hz, 60% shutter assumption", steps=100,
+        exposure_ms=20., exposure_source="30 Hz, 60% shutter assumption", steps=cfg["Mapper"]["optimization_iters"],
         depthcov_coordinates="pixel-index", depthcov_preserve_aspect=True,
         depth_based_init=True, depth_based_init_weight="dssim", current_keyframe_insertion=True,
         extra_points=2600, full_resolution_optimization=True, global_window_size=8,
         pose_update="romo", anchor_first_pose=True, pose_lr=pose["lr"], pose_rot_lr=pose["rot_lr"],
-        pose_opt_steps=pose["pose_opt_steps"], pose_orb_observations=str(observations),
-        pose_orb_observations_sha256=pose_orb.sha256, pose_orb_weight=POSE_ORB_WEIGHT,
-        pose_orb_huber_pixels=HUBER_PIXELS, refine_motion=True, motion_adam="per-camera",
-        motion_lr=.04, motion_linear_scale=.08, motion_angular_scale=.04, post_refinement_steps=GLOBAL_STEPS,
-        post_refine_pose=False, post_refine_motion=True, global_sampling_seed=seed, gaussian_shape_loss="log-ratio",
+        pose_opt_steps=pose["pose_opt_steps"], refine_motion=True, motion_adam="per-camera",
+        motion_lr=.04, motion_linear_scale=.08, motion_angular_scale=.04, post_refinement_steps=global_steps,
+        post_refine_pose=post_refine_pose, post_refine_motion=True, global_sampling_seed=seed, gaussian_shape_loss="log-ratio",
         min_scale_ratio=cfg["Loss"]["min_scale_ratio"], lambda_g=cfg["Loss"]["lambda_g"],
         full_lm=full_lm, hessian_prune_ratio=hessian_prune_ratio,
     )
@@ -221,10 +218,10 @@ def exported_cameras(output):
     return json.loads((output / "tracked_info.json").read_text())
 
 
-def verify_export(tracked):
+def verify_export(tracked, train_ids=TRAIN_IDS):
     ids = sorted(row["uid"] for row in tracked["cameras"])
-    if ids != list(TRAIN_IDS):
-        raise ValueError("The mapper did not export exactly 29 distinct training cameras")
+    if ids != list(train_ids):
+        raise ValueError("The mapper did not export exactly the distinct training cameras")
 
 
 def save_online_snapshot(output):
@@ -239,19 +236,19 @@ def save_online_snapshot(output):
             shutil.rmtree(staging)
 
 
-def refine_map_and_motion(mapper, output, seed):
-    """Sample training keyframes for 400 joint Gaussian and exposure updates."""
+def refine_map_and_motion(mapper, output, seed, train_ids, global_steps, post_refine_pose):
+    """Sample training keyframes for joint Gaussian and exposure updates."""
     cameras = mapper.kf_graph.kf_cameras
     ids = [cam.cam_idx for cam in cameras]
-    if not ids or not set(ids).issubset(TRAIN_IDS):
+    if not ids or not set(ids).issubset(train_ids):
         raise ValueError("Global refinement requires training keyframes only")
     rng = np.random.default_rng(seed)
     visits = dict.fromkeys(ids, 0)
     for cam in cameras:
         cam.to_device(mapper.device)
-        cam.set_opt_pose(False)
+        cam.set_opt_pose(post_refine_pose)
 
-    for _ in range(GLOBAL_STEPS):
+    for _ in range(global_steps):
         indices = rng.choice(len(cameras), size=min(5, len(cameras)), replace=False)
         batch = [cameras[i] for i in indices]
         rendered = mapper.gaussians.render_batch_3dgs(batch)["render"]
@@ -260,6 +257,8 @@ def refine_map_and_motion(mapper, output, seed):
         image_loss, _ = mapper.image_loss(rendered, reference)
         (image_loss + mapper.gaussian_loss(mapper.gaussians)).backward()
         mapper.gaussians.update()
+        if post_refine_pose:
+            mapper.camera_optimizer.step()
         for cam in batch:
             visits[cam.cam_idx] += 1
 
@@ -269,8 +268,9 @@ def refine_map_and_motion(mapper, output, seed):
         for cam in cameras:
             pose = cam.get_pose().cpu().numpy()
             row = by_uid[cam.cam_idx]
-            np.testing.assert_allclose(pose, row["pose"], atol=2e-6, rtol=0,
-                                       err_msg=f"Global refinement changed the frozen pose {cam.cam_idx}")
+            if not post_refine_pose:
+                np.testing.assert_allclose(pose, row["pose"], atol=2e-6, rtol=0,
+                                           err_msg=f"Global refinement changed the frozen pose {cam.cam_idx}")
             row["pose"] = pose.tolist()
             row["post_refinement_visits"] = visits[cam.cam_idx]
     write_json(output / "tracked_info.json", tracked)
@@ -278,57 +278,34 @@ def refine_map_and_motion(mapper, output, seed):
 
 
 @torch.no_grad()
-def save_motion(output, camera_motion):
+def save_motion(output, camera_motion, train_ids):
     ref = torch.empty(0, device="cuda")
     rows = []
-    for uid in TRAIN_IDS:
+    for uid in train_ids:
         linear, angular, exposure = camera_motion(uid, ref)
         rows.append(dict(dataset_index=uid, velocity=linear.tolist(), angular=angular.tolist(),
                          exposure_seconds=exposure))
     write_json(output / "camera_motion.json", rows)
 
 
-@torch.no_grad()
-def score_native_maps(sequence, output):
-    """Score both exported PLYs through the same renderer and native ORB cameras."""
-    from .frozen_map import load_model, render_model
-    from .metrics import Metrics, average, save_rgb
-
-    device = torch.device("cuda")
-    metrics = Metrics(True, device)
-    results = {}
-    for name, run in (("online", output / ONLINE_DIR), ("refined", output)):
-        cfg = yaml.safe_load((run / "config.yaml").read_text())
-        model = load_model(run, device)
-        per_view = []
-        for i in TEST_IDS:
-            observation = sequence.load(i, 0, device)
-            camera = replace(observation.camera, antialias=cfg["Model"]["use_anti_aliasing"])
-            image = render_model(model, camera, COLOR_TRANSFER)
-            per_view.append(dict(dataset_index=i, **metrics.measure(image, observation.reference)))
-            save_rgb(run / f"sharp_{i:03d}.png", torch.cat((observation.reference, image), dim=1))
-        result = dict(camera_source="native_orb", held_out_dataset_indices=list(TEST_IDS), per_view=per_view,
-                      held_out_sharp=average([{k: v for k, v in row.items() if k != "dataset_index"}
-                                              for row in per_view]), gaussians=len(model[0]))
-        write_json(run / "score.json", result)
-        results[name] = result
-        del model
-    return results
-
-
-def map_sequence(*, modp, manifest, orb_observations, output, seed=7, full_lm=False,
-                 hessian_prune_ratio=0.):
-    """Train one prepared scene and score its online and globally refined maps."""
-    if seed not in (7, 17) or not isfinite(hessian_prune_ratio) or not 0 <= hessian_prune_ratio < 1:
-        raise ValueError("Expected seed 7 or 17 and a Hessian pruning ratio in [0, 1)")
-    modp, manifest, orb_observations, output = (Path(p).resolve() for p in
-                                               (modp, manifest, orb_observations, output))
+def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
+                 hessian_prune_ratio=0., pose_lr=1.5e-4, pose_rot_lr=7.5e-5,
+                 pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False):
+    """Train one prepared scene and save its online and refined maps for evaluation."""
+    if not 0 <= seed < 2**32:
+        raise ValueError("Expected an unsigned 32-bit seed")
+    if not isfinite(hessian_prune_ratio) or not 0 <= hessian_prune_ratio < 1:
+        raise ValueError("Expected a Hessian pruning ratio in [0, 1)")
+    modp, manifest, output = (Path(p).resolve() for p in (modp, manifest, output))
+    if not all(isfinite(lr) and lr >= 0 for lr in (pose_lr, pose_rot_lr)) or min(
+            pose_opt_steps, global_steps) < 0 or optimization_iters <= 0:
+        raise ValueError("Invalid mapping learning rate or step count")
     if output.exists():
         raise FileExistsError(output)
     sequence = load_native_sequence(manifest)
-    from scripts.modp.pose_orb_observations import PoseORBObservations
-
-    vendor_paths = [str(modp), str(modp / "DepthCov-Modified")]
+    local_deps = Path(__file__).resolve().parents[1] / ".local-deps"
+    vendor_paths = [str(p) for p in (modp, modp / "DepthCov-Modified", modp.parent / "fused-ssim",
+                                      local_deps) if p.is_dir()]
     sys.path[:0] = vendor_paths
     try:
         from utils_new import gaussian_models, scene_mapper
@@ -336,9 +313,9 @@ def map_sequence(*, modp, manifest, orb_observations, output, seed=7, full_lm=Fa
         np.random.seed(seed)
         torch.manual_seed(seed)
         torch.set_num_threads(4)
-        pose_orb = PoseORBObservations(orb_observations, sequence)
         frames = TrainingFrames(sequence)
-        config = mapping_config(modp, output)
+        config = mapping_config(modp, output, pose_lr=pose_lr, pose_rot_lr=pose_rot_lr,
+                                pose_opt_steps=pose_opt_steps, optimization_iters=optimization_iters)
         output.mkdir(parents=True)
         (output / "config.yaml").write_text(yaml.safe_dump(config))
         pruning = HessianOnlinePruning(hessian_prune_ratio) if hessian_prune_ratio else None
@@ -350,45 +327,51 @@ def map_sequence(*, modp, manifest, orb_observations, output, seed=7, full_lm=Fa
             )
             scene_mapper.load_dataset = lambda _: frames
             mapper = scene_mapper.SceneMapper(config)
-            save_control(output, manifest, orb_observations, pose_orb, mapper, seed, full_lm, hessian_prune_ratio)
+            save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
+                         sequence, global_steps, post_refine_pose)
             mapper.gaussian_loss = LogScaleRatioLoss(config["Loss"])
             mapper.camera_optimizer = CameraPoseOptimizer(
-                len(sequence), config["Mapper"]["CameraOptimizer"],
-                orb_observations=pose_orb, orb_weight=POSE_ORB_WEIGHT,
-            )
+                len(sequence), config["Mapper"]["CameraOptimizer"])
             check_insertion = configure_online(mapper, gaussian_models, motion, exposure_camera, pruning, full_lm)
             start = perf_counter()
             state, _ = mapper.run()
             check_insertion()
-            verify_export(exported_cameras(output))
+            verify_export(exported_cameras(output), sequence.train_ids)
             save_online_snapshot(output)
-            save_motion(output / ONLINE_DIR, camera_motion)
-            refine_map_and_motion(mapper, output, seed)
+            save_motion(output / ONLINE_DIR, camera_motion, sequence.train_ids)
+            online_seconds = perf_counter() - start
+            refine_map_and_motion(mapper, output, seed, sequence.train_ids, global_steps, post_refine_pose)
             mapping_seconds = perf_counter() - start
-            verify_export(exported_cameras(output))
-            save_motion(output, camera_motion)
-        del mapper, motion, exposure_camera, camera_motion, check_insertion, pruning
-        scores = score_native_maps(sequence, output)
-        summary = dict(source=sequence.source, seed=seed, method="RoMo-GS P2g",
-                       training_dataset_indices=list(TRAIN_IDS), train_frames=len(TRAIN_IDS),
-                       keyframes=int(state["num_keyframes"]), mapping_seconds=mapping_seconds,
-                       online=scores["online"], refined=scores["refined"], **scores["refined"])
+            verify_export(exported_cameras(output), sequence.train_ids)
+            save_motion(output, camera_motion, sequence.train_ids)
+        summary = dict(source=sequence.source, seed=seed, method="RoMo-GS native ORB photometric",
+                       training_dataset_indices=list(sequence.train_ids), train_frames=len(sequence.train_ids),
+                       keyframes=int(state["num_keyframes"]), mapping_seconds=mapping_seconds, online_seconds=online_seconds)
         write_json(output / "summary.json", summary)
         return summary
     finally:
         del sys.path[:len(vendor_paths)]
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--modp", required=True, type=Path, help="Pinned public MODP checkout")
-    parser.add_argument("--manifest", required=True, type=Path, help="Prepared 29-train/5-native-test sequence")
-    parser.add_argument("--orb-observations", required=True, type=Path, help="Training-only ORB XYZ/XY archive")
-    parser.add_argument("--output", required=True, type=Path, help="New run directory")
-    parser.add_argument("--seed", choices=(7, 17), type=int, default=7)
+def add_training_arguments(parser):
+    parser.add_argument("--seed", type=int, default=7, help="Unsigned 32-bit mapping seed (default: 7)")
+    parser.add_argument("--pose-lr", type=float, default=1.5e-4)
+    parser.add_argument("--pose-rot-lr", type=float, default=7.5e-5)
+    parser.add_argument("--pose-opt-steps", type=int, default=25)
+    parser.add_argument("--optimization-iters", type=int, default=100)
+    parser.add_argument("--global-steps", type=int, default=GLOBAL_STEPS)
+    parser.add_argument("--post-refine-pose", action="store_true")
     parser.add_argument("--full-lm", action="store_true", help="Enable the optional keyframe Gaussian LM update")
     parser.add_argument("--hessian-prune-ratio", type=float, default=0.,
                         help="Optional fraction pruned by the Hessian criterion at scheduled pruning events")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--modp", required=True, type=Path, help="Pinned public MODP checkout")
+    parser.add_argument("--manifest", required=True, type=Path, help="Prepared native ORB sequence manifest")
+    parser.add_argument("--output", required=True, type=Path, help="New run directory")
+    add_training_arguments(parser)
     args = parser.parse_args(argv)
     print(json.dumps(map_sequence(**vars(args)), indent=2))
 

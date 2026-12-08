@@ -1,25 +1,26 @@
-# ORB-SLAM3 + RoMo-GS
+# Native ORB-SLAM3 + RoMo-GS
 
 ## Overview
 
-This repository reproduces the exposure-integrated 3D Gaussian Splatting method for mapping described in RoMo-GS (arXiv:2610.24605v1). ORB-SLAM3 estimates the camera trajectory. The mapping backend uses blurred training images and measured ORB keypoints to jointly optimize camera poses, camera motion during exposure, and the Gaussian map.
+ORB-SLAM3 tracks Deblur-NeRF Synthetic frames 0–33 in a single forward pass. The RoMo-GS mapper uses the final native trajectory and landmarks triangulated from blurred training frames. It renders a 20 ms exposure and jointly optimizes camera pose, exposure velocity, and Gaussians. Camera updates use only photometric error. A shape regularizer acts on the Gaussians.
+
+The **online** snapshot captures the map after the last training frame. The **refined** snapshot adds 400 updates to the Gaussians and exposure velocities with the training poses fixed. At each snapshot, evaluation renders the held-out sharp views twice, first at their native ORB poses and then after fitting each camera to its own sharp image with the map frozen.
 
 ## Method and source code
 
 | Component | Implementation |
 |---|---|
-| Bidirectional ORB-SLAM3 tracking and two-pass global bundle adjustment (BA) using ORB tracks | [Tracker](scripts/orb/track.cpp) · [Observation graph and outlier rejection](romo_gs/orb_frontend_graph.py) · [Ceres solver](scripts/orb/global_ba.cpp) |
-| Training-only landmark triangulation and measured 2D observations | [Data preparation](romo_gs/orb_frontend.py) · [Observation export and split validation](scripts/modp/pose_orb_observations.py) |
+| Single forward-pass native ORB-SLAM3 tracking, gauge-aligned keyframe fallback, and training-only landmark triangulation | [Native tracker](scripts/orb/track.cpp) · [Sequence preparation](romo_gs/orb_frontend.py) |
 | §3.1 Exposure-integrated motion blur rendering and Blur-Aware AccuTile | [CUDA rasterizer](romo_gs/cuda/rasterize.cu) · [Swept tile coverage](romo_gs/cuda/swept_tiles.cu) |
-| §3.2 Joint optimization of camera pose and exposure velocity with a training-frame ORB reprojection loss | [Pose optimization](romo_gs/pose_optimization.py) · [Exposure motion](romo_gs/exposure_mapping.py) |
-| Online Levenberg–Marquardt and §3.3 Hessian-based online pruning (both disabled for the reported results) | [LM solver](romo_gs/full_lm.py) · [Pruning](romo_gs/exposure_mapping.py) |
-| Depth-based initialization of additional Gaussians | [DepthCov interface](romo_gs/depthcov.py) · [Keyframe insertion](romo_gs/keyframe_insertion.py) |
+| §3.2 Photometric joint optimization of camera pose, exposure velocity, and Gaussians | [Camera updates](romo_gs/pose_optimization.py) · [Exposure model](romo_gs/exposure_mapping.py) · [Mapping loop](romo_gs/mapping.py) |
+| Depth-based initialization of additional Gaussians | [DepthCov](romo_gs/depthcov.py) · [Keyframe insertion](romo_gs/keyframe_insertion.py) |
+| Frozen-map test-time photometric pose fitting and evaluation | [Pose fitting and scoring](romo_gs/test_pose_eval.py) · [Scene reports](romo_gs/report.py) |
 
 ## Comparison with Table 1 of RoMo-GS
 
-**Table 1. Five-scene averages on Deblur-NeRF Synthetic**
+**Table 1. Five-scene averages on Deblur-NeRF Synthetic.** The first six rows are published values. The last two use the verified seed-7 maps with test-time pose fitting. [RoMo-GS, Table 1](https://arxiv.org/html/2610.24605v1#S4.T1)
 
-| Method | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussians |
+| Method | Sharp PSNR ↑ (dB) | SSIM ↑ | LPIPS ↓ | Gaussians |
 |---|---:|---:|---:|---:|
 | Deblurring 3DGS | 24.174 | 0.768 | 0.097 | 168,837 |
 | BAGS | 24.606 | 0.767 | 0.090 | 141,271 |
@@ -27,36 +28,47 @@ This repository reproduces the exposure-integrated 3D Gaussian Splatting method 
 | CoMoGaussian | 23.650 | 0.748 | 0.102 | 55,845 |
 | BAD-Gaussians (reference upper bound) | 28.367 | 0.903 | 0.055 | 261,602 |
 | RoMo-GS | 25.148 | 0.799 | 0.179 | 75,813 |
-| This implementation · ORB-SLAM3 + RoMo-GS (online mapping) | 25.108 | 0.790 | 0.154 | 84,744 |
-| This implementation · ORB-SLAM3 + RoMo-GS (400 steps of global refinement) | 25.352 | 0.800 | 0.144 | 84,744 |
+| This baseline, online · fitted poses | 24.322 | 0.768 | 0.191 | 76,576 |
+| This baseline, refined · fitted poses | **25.008** | **0.793** | **0.169** | 76,576 |
 
-Both variants of this implementation use native ORB camera poses to evaluate all 25 held-out sharp views. “Online mapping” refers to the backend. In both variants, bidirectional tracking and two-pass global BA run offline on all 34 frames per scene.
+At the unfitted native ORB poses, mean PSNR was **22.519 dB online** and **22.849 dB refined**. Both evaluations cover **24 of 25** held-out views. Factory frame 0 has no native ORB pose. We average covered views within each scene, then give each scene equal weight.
 
-Landmark retriangulation, DepthCov, and joint 3DGS optimization use only the 29 blurred training frames per scene.
+**Table 2. Refined map, fitted sharp views and training pose accuracy (seed 7).** Initial and optimized training poses each receive a similarity alignment using the covered training cameras. Center RMSE is a percentage of the bounding-box diagonal of all official training centers.
 
-With global refinement, a repeat run with seed 17 scored 25.135 PSNR / 0.779 SSIM / 0.169 LPIPS. Mean PSNR across the two seeds was 25.244 dB.
-
-**Table 2. Per-scene results after joint optimization and global refinement (seed 7)**
-
-| Scene | Sharp PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussians | Training camera center RMSE (scene units), initial → optimized | Training rotation RMSE (°), initial → optimized |
+| Scene | Sharp PSNR ↑ (fitted, dB) | SSIM ↑ | LPIPS ↓ | Gaussians | Training center RMSE (% span), initial → optimized | Training rotation RMSE (°), initial → optimized |
 |---|---:|---:|---:|---:|---:|---:|
-| Cozy2Room | 29.324 | 0.919 | 0.054 | 81,333 | 0.0080 → 0.0064 | 0.3094 → 0.2699 |
-| Factory | 20.350 | 0.605 | 0.286 | 80,781 | 0.1176 → 0.1151 | 1.6613 → 1.6221 |
-| Pool | 28.684 | 0.822 | 0.139 | 78,079 | 0.0046 → 0.0021 | 0.1557 → 0.1278 |
-| Tanabata | 24.426 | 0.831 | 0.114 | 92,798 | 0.0584 → 0.0411 | 0.2979 → 0.2563 |
-| Wine | 23.977 | 0.824 | 0.128 | 90,731 | 0.0134 → 0.0084 | 0.0906 → 0.0556 |
-| Five-scene mean | 25.352 | 0.800 | 0.144 | 84,744 | 0.0404 → 0.0346 | 0.5030 → 0.4663 |
+| Cozy2Room | 30.199 | 0.928 | 0.052 | 71,193 | 0.9879 → 0.6962 | 0.3240 → 0.2513 |
+| Factory | 21.122 | 0.648 | 0.272 | 69,733 | 4.6243 → 4.3944 | 1.7239 → 1.6643 |
+| Pool | 26.861 | 0.784 | 0.207 | 71,431 | 2.3290 → 1.6259 | 1.3246 → 1.2096 |
+| Tanabata | 22.453 | 0.772 | 0.180 | 84,073 | 4.5168 → 4.0240 | 0.9215 → 0.8618 |
+| Wine | 24.403 | 0.830 | 0.132 | 86,448 | 0.3763 → 0.1556 | 0.0928 → 0.0334 |
 
-[Evaluation protocol](docs/validation/orb-romo-results.md) · [Full-precision results](docs/validation/orb-romo-results.json)
+The validation report gives both pose modes at both snapshots, per-scene coverage, and timing. The JSON includes the per-view scores and fitted camera matrices. [Validation report](docs/validation/orb-romo-results.md) · [Full-precision results](docs/validation/orb-romo-results.json)
 
 ## Quick start
 
-The commands below use the CUDA environment on the reference machine. For a new machine, follow the [dependency build instructions](scripts/orb/README.md) first. The script builds the frontend, runs the CPU and CUDA checks, and processes all five scenes through tracking, BA, data preparation, mapping, and evaluation at the native ORB poses. Choose a new output directory. Its `results.json` contains the scores for both online mapping and global refinement.
+Use the following environment on the reference machine. The examples run Wine with the verified mapping settings. Choose a new output directory for each run. For a new installation, follow the [dependency build instructions](scripts/orb/README.md#building-dependencies).
 
 ```bash
 cd /home/gao/Documents/RoMo-GS
 export PATH="/home/gao/anaconda3/envs/exploration/bin:$PATH"
-export CUDA_HOME=/usr/local/cuda-12.1 TORCH_CUDA_ARCH_LIST=8.9
+export CUDA_HOME=/usr/local/cuda-12.1
+export TORCH_CUDA_ARCH_LIST=8.9
 export ROMO_VENDOR_DIR=/home/gao/Documents/Codex/2026-11-20/new-chat/work/romo-sources
-bash scripts/run_orb_romo.sh --data data/deblurnerf --output outputs/orb-romo --seed 7
+run_dir=outputs/seed7-wine
 ```
+
+Record fresh forward tracks, map the scene, and evaluate both snapshots.
+
+```bash
+scripts/run_orb_romo.sh --data data/deblurnerf --scene blurwine --seed 7 --output "$run_dir/fresh"
+```
+
+To reproduce the verified capture geometry, replay the saved native tracks.
+
+```bash
+scripts/run_orb_romo.sh --data data/deblurnerf --scene blurwine --seed 7 \
+  --captures runs/orb34-forward-audit-20261207/matched-a --output "$run_dir/replay"
+```
+
+The wrapper builds the tracker and runs the CPU and CUDA checks before starting the pipeline. Omit `--scene blurwine` to process all five scenes. A fresh run also saves reusable captures under `<output>/<scene>/capture/`, so its output directory can be passed to `--captures`. Each run writes `results.json` and `summary.md` at the output root. Run `scripts/run_orb_romo.sh --help` for the mapping controls.

@@ -16,8 +16,3 @@ if(NOT EXISTS "${ORB_SLAM3}/include/FrameMapSnapshot.h")
 endif()
 target_link_libraries(romo_orb PRIVATE "${ORB_SLAM3}/lib/libORB_SLAM3.so" Eigen3::Eigen
     ${OpenCV_LIBS} ${Pangolin_LIBRARIES})
-
-find_package(Ceres REQUIRED)
-add_executable(romo_orb_ba global_ba.cpp)
-target_compile_features(romo_orb_ba PRIVATE cxx_std_17)
-target_link_libraries(romo_orb_ba PRIVATE Ceres::ceres)

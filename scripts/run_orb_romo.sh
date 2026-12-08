@@ -13,7 +13,7 @@ export PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export PYTHONPATH="$repo:$repo/.local-deps:$vendor/fused-ssim:$vendor/MODP:$vendor/MODP/DepthCov-Modified${PYTHONPATH:+:$PYTHONPATH}"
 cmake -S scripts/orb -B "$build" -DCMAKE_BUILD_TYPE=Release \
     -DORB_SLAM3="$vendor/ORB_SLAM3" -DPangolin_DIR="$vendor/Pangolin/build/src" \
-    -DCMAKE_PREFIX_PATH="${ROMO_CMAKE_PREFIX_PATH:-/usr}" -U Ceres_DIR -U glog_DIR -U gflags_DIR
+    -DCMAKE_PREFIX_PATH="${ROMO_CMAKE_PREFIX_PATH:-/usr}"
 cmake --build "$build" --parallel "${ROMO_BUILD_JOBS:-2}"
 python -m romo_gs.check --device cpu
 python -m romo_gs.check --device cuda
