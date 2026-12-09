@@ -37,6 +37,30 @@ def sh0_rgb(coefficients):
     return (coefficients * SH0 + 0.5).clamp_min(0)
 
 
+def eval_sh(degree, sh_coeffs, dirs):
+    """3DGS real SH, ordered by band then m, with RGB in the last axis."""
+    if degree not in (0, 1, 2, 3) or sh_coeffs.shape[-2] < (degree + 1) ** 2:
+        raise ValueError("Expected degree 0..3 and enough SH coefficients")
+    if degree == 0:
+        return sh0_rgb(sh_coeffs[..., 0, :])
+    x, y, z = dirs.unbind(-1)
+    c1 = 0.4886025119029199
+    basis = [-c1 * y, c1 * z, -c1 * x]
+    if degree >= 2:
+        xx, yy, zz = x.square(), y.square(), z.square()
+        basis.extend([1.0925484305920792 * x*y, -1.0925484305920792 * y*z,
+                      0.31539156525252005 * (2*zz - xx - yy), -1.0925484305920792 * x*z,
+                      0.5462742152960396 * (xx - yy)])
+    if degree == 3:
+        basis.extend([-0.5900435899266435 * y * (3*xx - yy), 2.890611442640554 * x*y*z,
+                      -0.4570457994644658 * y * (4*zz - xx - yy),
+                      0.3731763325901154 * z * (2*zz - 3*xx - 3*yy),
+                      -0.4570457994644658 * x * (4*zz - xx - yy),
+                      1.445305721320277 * z * (xx - yy), -0.5900435899266435 * x * (xx - 3*yy)])
+    value = (sh_coeffs[..., 1:(degree + 1)**2, :] * torch.stack(basis, -1)[..., None]).sum(-2)
+    return (SH0 * sh_coeffs[..., 0, :] + value + 0.5).clamp_min(0)
+
+
 def decode(theta, *, native_sh0=False, clamp_scales=True):
     """World mean, covariance transform, opacity and display color."""
     means, scale, rotation, opacity, color = theta.split((3, 3, 3, 1, 3), dim=-1)

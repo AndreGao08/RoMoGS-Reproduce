@@ -224,7 +224,7 @@ def basis_from_quaternion(rotation, scale):
 def attach_exposure_integrated_renderer(
     gaussian_models, sequence, exposure_seconds, color_transfer, *,
     pruning=None, motion_lr=.04, motion_linear_scale=.08, motion_angular_scale=.04,
-    ode=None, ode_config=None,
+    ode=None, ode_config=None, ode_base_velocity="orb",
 ):
     """Optimize per-camera shutter motion with independent Adam step counters."""
     if ode is None:
@@ -240,6 +240,8 @@ def attach_exposure_integrated_renderer(
         record = sequence.records[index]
         exposure = 0.0 if record["split"] == "test" else exposure_seconds
         if ode is not None:
+            if ode_base_velocity == "zero":
+                return reference.new_zeros(3), reference.new_zeros(3), exposure
             return (reference.new_tensor(sequence.velocity[index]), reference.new_tensor(sequence.angular[index]),
                     exposure)
         velocity = reference.new_tensor(record.get("velocity", sequence.velocity[index]))

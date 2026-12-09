@@ -37,13 +37,19 @@ def evaluate_scene(work, truth, metrics, device):
     summary = read(run / "summary.json")
     tracker = {k: doc["tracker"][k] for k in ("track_all_frames", "forward_capture", "schedule",
                                                "native_keyframe_fallback_ids", "missing_train_ids", "missing_test_ids")}
+    if control.get("trainer") == "offline":
+        keys = ("trainer", "pose_lr", "pose_rot_lr", "final_pose_lr_factor", "iterations", "snapshot_iteration",
+                "sh_degree", "base_velocity_source", "pose_update", "refine_motion", "anchor_index",
+                "densify_grad_threshold", "max_gaussians", "extent")
+    else:
+        keys = ("pose_lr", "pose_rot_lr", "pose_opt_steps", "steps", "post_refinement_steps", "post_refine_pose",
+                "full_lm", "hessian_prune_ratio")
     result = dict(train_ids=train, test_ids=doc["physical_test_ids"], tracker=tracker, seed=control["seed"],
-                  training_controls={k: control[k] for k in ("pose_lr", "pose_rot_lr", "pose_opt_steps", "steps",
-                                      "post_refinement_steps", "post_refine_pose", "full_lm", "hessian_prune_ratio")},
+                  training_controls={k: control[k] for k in keys},
                   initial_training_pose_rmse=aligned_rmse(initial, truth, train, initial_fit), stages={})
     result["training_controls"].update(exposure_model=control.get("exposure_model", "linear"))
     result["training_controls"].update({k: v for k, v in control.items() if k.startswith("ode_")})
-    if control.get("pose_update") == "ode_compensator":
+    if control.get("pose_update") == "ode_compensator" and control.get("trainer") != "offline":
         result["training_controls"].update({k: control[k] for k in (
             "pose_update", "pose_refine_init_steps", "refine_motion", "post_refine_ode_dynamics",
             "base_velocity_source", "depthcov_pose", "anchor_index",
@@ -106,6 +112,9 @@ def markdown(data, results_filename="results.json"):
             lines.append("| " + " | ".join(cells) + " |")
     for name, scene in scenes.items():
         controls = scene.get("training_controls", {})
+        if controls.get("trainer") == "offline":
+            lines.extend(["", f"{name} used offline bundle adjustment. Online and refined columns correspond to "
+                          f"{controls['snapshot_iteration']:,} and {controls['iterations']:,} single-frame updates."])
         if controls.get("exposure_model") == "ode":
             lines.extend(["", f"{name} used Neural ODE exposure integration with "
                           f"{controls['ode_quad_points']}-point quadrature and up to "

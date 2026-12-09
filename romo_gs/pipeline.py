@@ -37,7 +37,9 @@ def run(data, output, captures, scene, **training):
                 frontend.append("--no-calibrated-bootstrap")
         subprocess.run([*frontend, "--scene", data / name, "--output", dest], check=True)
         command = [sys.executable, "-m", "romo_gs.mapping", "--manifest", dest / "input/sequence.json",
-                   "--output", dest / "map", "--modp", vendor / "MODP"]
+                   "--output", dest / "map"]
+        if training.get("trainer", "online") == "online":
+            command.extend(["--modp", vendor / "MODP"])
         for key, value in training.items():
             flag = "--" + key.replace("_", "-")
             if isinstance(value, bool):

@@ -132,7 +132,7 @@ def mapping_config(modp, output, *, pose_lr=1.5e-4, pose_rot_lr=7.5e-5, pose_opt
 
 
 def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
-                 sequence, global_steps, post_refine_pose, exposure_model="linear", ode_config=None):
+                 sequence, global_steps, post_refine_pose, exposure_model="linear", ode_config=None, ode_base_velocity="orb"):
     cfg = mapper.configs
     pose = cfg["Mapper"]["CameraOptimizer"]
     control = dict(
@@ -158,7 +158,7 @@ def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
         control.update(asdict(ode_config), pose_update="ode_compensator", refine_motion=False,
                        post_refine_motion=False, post_refine_ode_dynamics=True,
                        pose_refine_init_steps=pose["pose_refine_init_steps"],
-                       anchor_index=sequence.train_ids[0], base_velocity_source="orb_finite_difference",
+                       anchor_index=sequence.train_ids[0], base_velocity_source=("orb_finite_difference" if ode_base_velocity == "orb" else "zero"),
                        depthcov_pose="raw_orb")
     optimizers = mapper.gaussians.gaussian_groups[0].optimizers
     for name in ("means", "scales", "opacities"):
@@ -310,10 +310,11 @@ def save_motion(output, camera_motion, train_ids, ode=None):
     write_json(output / "camera_motion.json", rows)
 
 
-def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
-                 hessian_prune_ratio=0., pose_lr=1.5e-4, pose_rot_lr=7.5e-5,
+def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
+                 hessian_prune_ratio=0., pose_lr=None, pose_rot_lr=None,
                  pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False,
-                 exposure_model="linear", **ode_options):
+                 exposure_model="linear", trainer="online", iterations=30000, sh_degree=None, ode_base_velocity=None,
+                 max_gaussians=300000, densify_grad_threshold=.0002, **ode_options):
     """Train one prepared scene and save its online and refined maps for evaluation."""
     ode_config = ODEConfig(**ode_options)
     if exposure_model not in ("linear", "ode"):
@@ -324,13 +325,35 @@ def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
         raise ValueError("Expected an unsigned 32-bit seed")
     if not isfinite(hessian_prune_ratio) or not 0 <= hessian_prune_ratio < 1:
         raise ValueError("Expected a Hessian pruning ratio in [0, 1)")
-    modp, manifest, output = (Path(p).resolve() for p in (modp, manifest, output))
-    if not all(isfinite(lr) and lr >= 0 for lr in (pose_lr, pose_rot_lr)) or min(
+    manifest, output = (Path(p).resolve() for p in (manifest, output))
+    offline = trainer == "offline"
+    if trainer not in ("online", "offline") or (offline and exposure_model != "ode"):
+        raise ValueError("Offline training requires --exposure-model ode")
+    if ode_base_velocity is None:
+        ode_base_velocity = "zero" if offline else "orb"
+    if ode_base_velocity not in ("orb", "zero") or (exposure_model == "linear" and ode_base_velocity != "orb"):
+        raise ValueError("Invalid ODE base velocity for selected exposure model")
+    if sh_degree is None:
+        sh_degree = 3 if offline else 0
+    if not offline and sh_degree != 0:
+        raise ValueError("Online mapping supports degree-zero SH")
+    pose_rot_lr = (5e-4 if offline else 7.5e-5) if pose_rot_lr is None else pose_rot_lr
+    if not offline and pose_lr is None:
+        pose_lr = 1.5e-4
+    if not all(isfinite(lr) and lr >= 0 for lr in (pose_lr, pose_rot_lr) if lr is not None) or min(
             pose_opt_steps, global_steps) < 0 or optimization_iters <= 0:
         raise ValueError("Invalid mapping learning rate or step count")
     if output.exists():
         raise FileExistsError(output)
     sequence = load_native_sequence(manifest)
+    if offline:
+        from .offline_ode import train
+        return train(sequence, manifest, output, ode_config, seed=seed, iterations=iterations,
+                     sh_degree=sh_degree, base_velocity=ode_base_velocity, pose_lr=pose_lr,
+                     pose_rot_lr=pose_rot_lr, max_gaussians=max_gaussians, densify_grad_threshold=densify_grad_threshold)
+    if modp is None:
+        raise ValueError("Online mapping requires --modp")
+    modp = Path(modp).resolve()
     local_deps = Path(__file__).resolve().parents[1] / ".local-deps"
     vendor_paths = [str(p) for p in (modp, modp / "DepthCov-Modified", modp.parent / "fused-ssim",
                                       local_deps) if p.is_dir()]
@@ -355,13 +378,13 @@ def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
             motion, exposure_camera, camera_motion = attach_exposure_integrated_renderer(
                 gaussian_models, sequence, EXPOSURE_SECONDS, COLOR_TRANSFER,
                 pruning=pruning, motion_lr=.04, motion_linear_scale=.08,
-                motion_angular_scale=.04, ode=ode, ode_config=ode_config,
+                motion_angular_scale=.04, ode=ode, ode_config=ode_config, ode_base_velocity=ode_base_velocity,
             )
             frames = TrainingFrames(sequence, ode)
             scene_mapper.load_dataset = lambda _: frames
             mapper = scene_mapper.SceneMapper(config)
             save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
-                         sequence, global_steps, post_refine_pose, exposure_model, ode_config)
+                         sequence, global_steps, post_refine_pose, exposure_model, ode_config, ode_base_velocity)
             mapper.gaussian_loss = LogScaleRatioLoss(config["Loss"], ode_config.ode_reg_weight if ode is not None else 0.)
             if ode is None:
                 mapper.camera_optimizer = CameraPoseOptimizer(len(sequence), pose_config)
@@ -390,6 +413,14 @@ def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
 
 def add_training_arguments(parser):
     parser.add_argument("--exposure-model", choices=("linear", "ode"), default="linear")
+    parser.add_argument("--trainer", choices=("online", "offline"), default="online")
+    parser.add_argument("--iterations", type=int, default=30000, help="Offline single-view updates")
+    parser.add_argument("--sh-degree", type=int, choices=range(4), default=argparse.SUPPRESS,
+                        help="SH degree (online 0, offline 3)")
+    parser.add_argument("--ode-base-velocity", choices=("orb", "zero"), default=argparse.SUPPRESS,
+                        help="Frozen shutter velocity (online orb, offline zero)")
+    parser.add_argument("--max-gaussians", type=int, default=300000, help="Offline density control cap")
+    parser.add_argument("--densify-grad-threshold", type=float, default=.0002, help="Offline density control threshold")
     defaults = ODEConfig()
     parser.add_argument("--ode-hidden-dim", type=int, default=defaults.ode_hidden_dim)
     parser.add_argument("--ode-cond-dim", type=int, default=defaults.ode_cond_dim)
@@ -403,8 +434,8 @@ def add_training_arguments(parser):
     parser.add_argument("--ode-max-segments", type=int, default=defaults.ode_max_segments)
     parser.add_argument("--ode-radius", type=float, default=defaults.ode_radius)
     parser.add_argument("--seed", type=int, default=7, help="Unsigned 32-bit mapping seed (default: 7)")
-    parser.add_argument("--pose-lr", type=float, default=1.5e-4)
-    parser.add_argument("--pose-rot-lr", type=float, default=7.5e-5)
+    parser.add_argument("--pose-lr", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--pose-rot-lr", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--pose-opt-steps", type=int, default=25)
     parser.add_argument("--optimization-iters", type=int, default=100)
     parser.add_argument("--global-steps", type=int, default=GLOBAL_STEPS)
@@ -416,7 +447,7 @@ def add_training_arguments(parser):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--modp", required=True, type=Path, help="Pinned public MODP checkout")
+    parser.add_argument("--modp", required=False, type=Path, help="Pinned public MODP checkout")
     parser.add_argument("--manifest", required=True, type=Path, help="Prepared native ORB sequence manifest")
     parser.add_argument("--output", required=True, type=Path, help="New run directory")
     add_training_arguments(parser)
