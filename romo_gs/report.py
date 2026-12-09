@@ -53,6 +53,10 @@ def evaluate_scene(work, truth, metrics, device):
         for key in ("camera_extent", "opacity_reset_interval", "opacity_reset_value", "post_reset_camera_pause"):
             if key in control:
                 result["training_controls"][key] = control[key]
+    else:
+        for key in ("global_window_size", "active_window_size", "coarse_active_window_size"):
+            if key in control:
+                result["training_controls"][key] = control[key]
     if control.get("pose_update") == "ode_compensator" and control.get("trainer") != "offline":
         result["training_controls"].update({k: control[k] for k in (
             "pose_update", "pose_refine_init_steps", "refine_motion", "post_refine_ode_dynamics",

@@ -19,6 +19,7 @@ def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
                  hessian_prune_ratio=0., pose_lr=None, pose_rot_lr=None,
                  pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False,
                  exposure_model="linear", trainer="online", iterations=30000, sh_degree=None, ode_base_velocity=None,
+                 global_window_size=8, active_window_size=None, coarse_active_window_size=None,
                  max_gaussians=300000, densify_grad_threshold=.0002, opacity_reset_interval=0, **ode_options):
     """Train one prepared scene and export both snapshots for frozen-map evaluation."""
     ode_config = ODEConfig(**ode_options)
@@ -64,7 +65,9 @@ def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
     return train_online(sequence, manifest, output, ode_config, modp=modp, seed=seed, pose_lr=pose_lr,
                         pose_rot_lr=pose_rot_lr, pose_opt_steps=pose_opt_steps, optimization_iters=optimization_iters,
                         global_steps=global_steps, post_refine_pose=post_refine_pose, exposure_model=exposure_model,
-                        ode_base_velocity=ode_base_velocity, full_lm=full_lm, hessian_prune_ratio=hessian_prune_ratio)
+                        ode_base_velocity=ode_base_velocity, full_lm=full_lm, hessian_prune_ratio=hessian_prune_ratio,
+                        global_window_size=global_window_size, active_window_size=active_window_size,
+                        coarse_active_window_size=coarse_active_window_size)
 
 
 def add_training_arguments(parser):
@@ -84,6 +87,9 @@ def add_training_arguments(parser):
     offline.add_argument("--opacity-reset-interval", type=int, default=0,
                         help="Offline opacity reset interval (0 disables resets)")
     online = parser.add_argument_group("Online MODP mapping")
+    online.add_argument("--global-window-size", type=int, default=8, help="Global keyframes per online update (default 8)")
+    online.add_argument("--active-window-size", type=int, help="Recent frame window (defaults to the MODP config)")
+    online.add_argument("--coarse-active-window-size", type=int, help="Coarse keyframe window (defaults to the MODP config)")
     online.add_argument("--pose-opt-steps", type=int, default=25)
     online.add_argument("--optimization-iters", type=int, default=100)
     online.add_argument("--global-steps", type=int, default=GLOBAL_STEPS)

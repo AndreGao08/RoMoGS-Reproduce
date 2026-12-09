@@ -45,7 +45,7 @@ def run(data, output, captures, scene, **training):
             if isinstance(value, bool):
                 if value:
                     command.append(flag)
-            else:
+            elif value is not None:
                 command.extend([flag, str(value)])
         print(f"Mapping {name} (log: {dest / 'mapping.log'})", flush=True)
         with (dest / "mapping.log").open("w") as log:

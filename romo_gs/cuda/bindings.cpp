@@ -34,13 +34,24 @@ std::vector<at::Tensor> ode_backward(at::Tensor splats, at::Tensor segments, at:
 at::Tensor ode_segments(at::Tensor nodes, at::Tensor conics, int capacity, float threshold, int order);
 at::Tensor ode_segments_backward(at::Tensor segments, at::Tensor grad);
 
+using Tensor = at::Tensor;
+using Optional = std::optional<Tensor>;
+std::vector<Tensor> ode_project_forward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, bool);
+std::vector<Tensor> ode_project_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
+                                         Optional, Optional, Optional, Optional, int, int, bool, Optional);
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+    using pybind11::arg;
+    module.def("ode_project_forward", &ode_project_forward);
+    module.def("ode_project_backward", &ode_project_backward, arg("means"), arg("quats"), arg("scales"),
+               arg("opacities"), arg("rotations"), arg("centers"), arg("intrinsics"), arg("valid"), arg("cov"),
+               arg("d_pixels"), arg("d_conic"), arg("d_depth"), arg("d_comp_opacity"), arg("height"), arg("width"),
+               arg("antialias"), arg("d_cov") = pybind11::none());
     module.def("ode_segments", &ode_segments);
     module.def("ode_segments_backward", &ode_segments_backward);
     module.def("ode_tiles", &ode_tiles);
     module.def("ode_forward", &ode_forward);
     module.def("ode_backward", &ode_backward);
-    using pybind11::arg;
     module.def("forward", &raster_forward, arg("packed"), arg("ids"), arg("offsets"),
                arg("height"), arg("width"), arg("tile"), arg("minimum_a"), arg("analytic"),
                arg("depths") = pybind11::none());

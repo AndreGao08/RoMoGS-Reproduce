@@ -15,7 +15,7 @@ def extension():
     return load(
         name="romo_gs_exposure_cuda",
         sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu",
-                                                  "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu")],
+                                                  "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu", "ode_project.cu")],
         extra_cflags=["-O2"],
         extra_cuda_cflags=["-O3"],
     )
@@ -107,6 +107,32 @@ def rasterize(projection, tiles, height, width, exposure, mode, samples, score, 
         depth_image = depth_sum / coverage.detach().clamp_min(1e-8)
     rgb = state[..., :3]
     return Render(encode_display(rgb, color_transfer), coverage, visible, depth_image)
+
+
+class _ProjectODE(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias):
+        inputs = tuple(x.contiguous() for x in (means, quats, scales, opacities, rotations, centers, intrinsics))
+        settings = (height, width, antialias)
+        pixels, valid, conic, depth, opacity, cov = extension().ode_project_forward(*inputs, *settings)
+        ctx.save_for_backward(*inputs, valid, cov)
+        ctx.settings = settings
+        ctx.set_materialize_grads(False)
+        ctx.mark_non_differentiable(valid)
+        return pixels, valid, conic, depth, opacity, cov
+
+    @staticmethod
+    def backward(ctx, pixels, _valid, conic, depth, opacity, cov):
+        grads = [x.contiguous() if x is not None else None for x in (pixels, conic, depth, opacity, cov)]
+        values = extension().ode_project_backward(*ctx.saved_tensors, *grads[:4], *ctx.settings, grads[4])
+        return *values, None, None, None, None
+
+
+def project_ode(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias):
+    """Project five c2w shutter poses and the midpoint ellipse with fixed calibration."""
+    if intrinsics.requires_grad:
+        raise ValueError("ODE projection requires fixed camera intrinsics")
+    return _ProjectODE.apply(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias)
 
 
 ODE_TILE_SIZE = 8

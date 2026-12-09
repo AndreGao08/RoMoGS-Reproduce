@@ -162,8 +162,8 @@ class ODECameraCompensator:
         indices = [int(cam.cam_idx) for cam in cams]
         initial = torch.stack([self.initial(i, cam.opt_pose) for i, cam in zip(indices, cams)])
         nodes = self.motion(indices, initial)
-        # views already carry the compensated midpoint for conic/depth projection.
-        # Compose shutter poses once, starting from the immutable ORB transform.
+        # Node 2 also supplies the midpoint ellipse and depth. Start from raw ORB
+        # so its learned correction is applied exactly once.
         raw = torch.stack([cam.get_raw_pose().detach() for cam in cams]).to(nodes)
         rotation = raw[:, :3, :3].transpose(1, 2)
         center = -(rotation @ raw[:, :3, 3:]).squeeze(-1)

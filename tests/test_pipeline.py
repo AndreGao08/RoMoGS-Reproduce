@@ -22,7 +22,8 @@ def test_single_scene_command_and_report(tmp_path, replay):
 
     with patch("romo_gs.pipeline.subprocess.run", side_effect=fake_run) as run, patch("romo_gs.report.report") as report:
         pipeline.run(data, output, captures, ["blurwine"], seed=7, post_refine_pose=False,
-                     full_lm=True, hessian_prune_ratio=.1)
+                     full_lm=True, hessian_prune_ratio=.1, global_window_size=3,
+                     active_window_size=None, coarse_active_window_size=0)
     frontend, mapper = [call.args[0] for call in run.call_args_list]
     assert frontend[3] == ("prepare" if replay else "run")
     if replay:
@@ -30,6 +31,9 @@ def test_single_scene_command_and_report(tmp_path, replay):
     else:
         assert frontend[frontend.index("--tracker") + 1] == pipeline.ROOT / "build/orb/romo_orb"
     assert "--full-lm" in mapper and "--post-refine-pose" not in mapper
+    assert "--active-window-size" not in mapper
+    assert mapper[mapper.index("--global-window-size") + 1] == "3"
+    assert mapper[mapper.index("--coarse-active-window-size") + 1] == "0"
     assert mapper[mapper.index("--hessian-prune-ratio") + 1] == "0.1"
     assert mapper[mapper.index("--manifest") + 1] == output / "blurwine/input/sequence.json"
     report.assert_called_once_with(output, data, ["blurwine"])

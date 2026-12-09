@@ -75,20 +75,29 @@ class TrainingFrames:
 
 
 def mapping_config(modp, output, *, pose_lr=1.5e-4, pose_rot_lr=7.5e-5, pose_opt_steps=25,
-                   optimization_iters=100):
+                   optimization_iters=100, global_window_size=8, active_window_size=None, coarse_active_window_size=None):
     """Configure the photometric optimizer in MODP's internal learning-rate units."""
     config = yaml.safe_load((modp / "configs/aria/orb_tracking/aria_base.yaml").read_text())
     config["Results"]["save_dir"] = str(output)
     config["Dataset"] = {}
     model, mapper, loss = (config[k] for k in ("Model", "Mapper", "Loss"))
     mapper.update(scene_exposure_gain=1., optimization_iters=optimization_iters, use_multi_reso=False)
-    mapper["KFGraph"].update(global_window_size=8, kf_interval=0)
+    if active_window_size is not None:
+        mapper["active_window_size"] = active_window_size
+    if coarse_active_window_size is not None:
+        mapper["coarse_active_window_size"] = coarse_active_window_size
+    mapper["KFGraph"].update(global_window_size=global_window_size, kf_interval=0)
+    for name, size, minimum in (("global_window_size", global_window_size, 0),
+                                ("active_window_size", mapper["active_window_size"], 1),
+                                ("coarse_active_window_size", mapper["coarse_active_window_size"], 0)):
+        if type(size) is not int or size < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}")
     mapper["CameraOptimizer"].update(use_camera_opt=True, pose_opt_steps=pose_opt_steps, lr=pose_lr,
                                      rot_lr=pose_rot_lr, anchor_first=True)
     mapper["post_refinement"]["max_steps"] = 0
     model["extra_pts_num"] = 2600
     model["DepthCovEstimator"]["model_path"] = str(modp / "DepthCov-Modified/models/scannet.ckpt")
-    batch_scale = sqrt(8 + mapper["active_window_size"] + mapper["coarse_active_window_size"])
+    batch_scale = sqrt(global_window_size + mapper["active_window_size"] + mapper["coarse_active_window_size"])
     init = model["init_gaussian_config"]
     means = 2.4e-4 / (model["scene_scale"] * batch_scale)
     init.update(means_lr_init=means, means_lr_final=means, opacities_lr=.05 / batch_scale)
@@ -110,7 +119,10 @@ def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
         exposure_ms=20., exposure_source="30 Hz, 60% shutter assumption", steps=cfg["Mapper"]["optimization_iters"],
         depthcov_coordinates="pixel-index", depthcov_preserve_aspect=True,
         depth_based_init=True, depth_based_init_weight="dssim", current_keyframe_insertion=True,
-        extra_points=2600, full_resolution_optimization=True, global_window_size=8,
+        extra_points=2600, full_resolution_optimization=True,
+        global_window_size=cfg["Mapper"]["KFGraph"]["global_window_size"],
+        active_window_size=cfg["Mapper"]["active_window_size"],
+        coarse_active_window_size=cfg["Mapper"]["coarse_active_window_size"],
         pose_update="romo", anchor_first_pose=True, pose_lr=pose["lr"], pose_rot_lr=pose["rot_lr"],
         pose_opt_steps=pose["pose_opt_steps"], refine_motion=True, motion_adam="per-camera",
         motion_lr=.04, motion_linear_scale=.08, motion_angular_scale=.04, post_refinement_steps=global_steps,
@@ -264,7 +276,7 @@ def refine_map_and_motion(mapper, output, seed, train_ids, global_steps, post_re
 
 def train(sequence, manifest, output, ode_config, *, modp, seed, pose_lr, pose_rot_lr, pose_opt_steps,
           optimization_iters, global_steps, post_refine_pose, exposure_model, ode_base_velocity,
-          full_lm, hessian_prune_ratio):
+          full_lm, hessian_prune_ratio, global_window_size=8, active_window_size=None, coarse_active_window_size=None):
     """Insert and optimize training keyframes through MODP, then run global refinement."""
     if modp is None:
         raise ValueError("Online mapping requires --modp")
@@ -280,7 +292,9 @@ def train(sequence, manifest, output, ode_config, *, modp, seed, pose_lr, pose_r
         torch.manual_seed(seed)
         torch.set_num_threads(4)
         config = mapping_config(modp, output, pose_lr=pose_lr, pose_rot_lr=pose_rot_lr,
-                                pose_opt_steps=pose_opt_steps, optimization_iters=optimization_iters)
+                                pose_opt_steps=pose_opt_steps, optimization_iters=optimization_iters,
+                                global_window_size=global_window_size, active_window_size=active_window_size,
+                                coarse_active_window_size=coarse_active_window_size)
         pose_config = config["Mapper"]["CameraOptimizer"]
         if exposure_model == "ode":
             # Disable MODP's own embedding allocation. The compensator owns every camera update.

@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from romo_gs.cuda_renderer import ODE_TILE_SIZE, _ODEComposite, extension, ode_tile_list, rasterize_ode
-from romo_gs.geometry import Camera, project_parameters, so3_exp
+from romo_gs.cuda_renderer import ODE_TILE_SIZE, _ODEComposite, extension, ode_tile_list, project_ode, rasterize_ode
+from romo_gs.geometry import Camera, basis_from_quaternion, project_parameters, so3_exp
 from romo_gs.ode import (
     ODECameraCompensator,
     ODEConfig,
@@ -429,14 +429,18 @@ def test_mapping_sharp_view_and_diagnostics(tmp_path, monkeypatch):
         net.midpoints[1][1].fill_(0.02)
 
     # Check the actual nodes passed to the rasterizer after installing MODP's pose hook.
-    def check_nodes(means, camera, poses):
-        rotation, center = poses
-        eps = torch.finfo(rotation.dtype).eps
-        torch.testing.assert_close(rotation[2], camera.rotation, atol=eps, rtol=eps)
-        torch.testing.assert_close(center[2], camera.center, atol=eps, rtol=eps)
-        return projected_nodes(means, camera, poses)
+    projected_frames = []
 
-    monkeypatch.setattr("romo_gs.exposure_mapping.projected_nodes", check_nodes)
+    def check_nodes(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias):
+        frame = frames[len(projected_frames) % 2]
+        projected_frames.append(frame.cam_idx)
+        w2c = frame.get_pose()
+        eps = torch.finfo(rotations.dtype).eps
+        torch.testing.assert_close(rotations[2], w2c[:3, :3].T, atol=eps, rtol=eps)
+        torch.testing.assert_close(centers[2], -(w2c[:3, :3].T @ w2c[:3, 3]), atol=eps, rtol=eps)
+        return project_ode(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias)
+
+    monkeypatch.setattr("romo_gs.exposure_mapping.project_ode", check_nodes)
     visited = []
     net.motion.register_forward_pre_hook(lambda _, args: visited.append(args[0]))
 
@@ -499,6 +503,7 @@ def test_mapping_sharp_view_and_diagnostics(tmp_path, monkeypatch):
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         net.step()
+    assert projected_frames == [0, 1, 0, 1]
     assert visited == [[0, 1], [0, 1]]
     assert nonlinear.ode_residual_penalty > 0
     save_motion(tmp_path, motion, [0, 1], net)
@@ -666,3 +671,69 @@ def test_training_frames_share_one_compensator_before_keyframe_selection():
     optimizer = ode.optimizers[3]
     ode.add_cam(ordinary)
     assert ode.optimizers[3] is optimizer
+
+
+@CUDA
+@pytest.mark.parametrize("antialias", [False, True])
+def test_fused_projection_parity(antialias):
+    # Several full warps and a partial last block exercise the camera reduction.
+    rng = torch.Generator(device="cuda").manual_seed(17)
+    n = 263
+
+    def randn(*shape):
+        return torch.randn(*shape, generator=rng, device="cuda")
+
+    means = randn(n, 3) * .6
+    means[:, 2] = means[:, 2].abs() + 1
+    # Behind the midpoint, visible at midpoint only, and all four EWA boundaries.
+    means[:4] = means.new_tensor([[.01, .02, -.3], [0, 0, .021], [-4, 3, 1], [3, -4, 1]])
+    rotations = so3_exp(randn(5, 3)*.03)
+    centers = randn(5, 3)*.005
+    centers[2] = 0
+    rotations[2] = so3_exp(means.new_tensor([.08, -.05, .11]))
+    centers[0, 2] = .01
+    scales = .004 + .01*randn(n, 3).sigmoid()
+    scales[:2] *= .02
+    scales[4] = 1e-6  # hits the antialias gain floor
+    q = randn(n, 4)
+    q[5] = 0
+    inputs = tuple(x.requires_grad_() for x in (means, q, scales, randn(n).sigmoid(), rotations, centers))
+    K = means.new_tensor([470., 490., 300.1, 198.2])
+    zero = means.new_zeros(3)
+    cam = Camera(K, rotations[2], centers[2], zero, zero, .02, 400, 600, antialias)
+    _, conic, _, depth, opacity, _, cov = project_parameters(
+        means, basis_from_quaternion(q, scales), inputs[3], None, cam)
+    pixels, valid = projected_nodes(means, cam, (rotations, centers))
+    assert not valid[:2].any() and depth[1] > .02 and valid[2:4].all()
+    actual = project_ode(*inputs, K, 400, 600, antialias)
+    assert torch.equal(actual[1], valid)
+    ref = (pixels, conic, depth, opacity, cov)
+    out = (actual[0], *actual[2:])
+
+    def max_errors(xs, ys):
+        return [float((x-y).abs().max()) for x, y in zip(xs, ys)]
+
+    forward_errors = max_errors(out, ref)
+    for x, y in zip(out, ref):
+        torch.testing.assert_close(x, y, atol=2e-5, rtol=2e-6)
+    # Independent adjoints include coverage/covariance and expected-depth losses.
+    weights = [randn(*y.shape) * k for y, k in zip(ref, (.001, .5, 1., 1., .001))]
+    g = torch.autograd.grad(out, inputs, weights, retain_graph=True)
+    g_ref = torch.autograd.grad(ref, inputs, weights)
+    relative = [float((x-y).norm() / y.norm().clamp_min(1e-12)) for x, y in zip(g, g_ref)]
+    print(f"ODE projection aa={antialias}: max absolute errors forward={forward_errors}, "
+          f"backward={max_errors(g, g_ref)}, relative gradient L2={relative}")
+    for x, y in zip(g, g_ref):
+        torch.testing.assert_close(x, y, atol=2e-4, rtol=1e-4)
+    # Missing depth/covariance adjoints (RGB), and invalid pixels produce zero gradient.
+    invalid_grad = torch.autograd.grad(out[0][:2].sum(), inputs)
+    assert all(x.count_nonzero() == 0 for x in invalid_grad)
+
+
+@CUDA
+def test_fused_projection_empty():
+    lengths = [(0, 3), (0, 4), (0, 3), (0,), (5, 3, 3), (5, 3)]
+    inputs = [torch.zeros(shape, device="cuda", requires_grad=True) for shape in lengths]
+    pixels, valid, _, _, _, _ = project_ode(*inputs, inputs[0].new_ones(4), 8, 8, False)
+    assert pixels.shape == (0, 5, 2) and valid.numel() == 0
+    assert all(x.count_nonzero() == 0 for x in torch.autograd.grad(pixels.sum(), inputs))
