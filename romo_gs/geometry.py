@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 import torch
+import torch.nn.functional as F
 
 
 SH0 = 0.28209479177387814
@@ -31,6 +32,18 @@ def so3_exp(vector):
     b = torch.where(theta_sq < 1e-6, 0.5 - theta_sq / 24, 2 * (theta / 2).sin().square() / theta.square())
     identity = torch.eye(3, device=vector.device, dtype=vector.dtype)
     return identity + a[..., None] * skew + b[..., None] * (skew @ skew)
+
+
+def basis_from_quaternion(rotation, scale):
+    q = F.normalize(rotation, dim=-1)
+    w, x, y, z = q.unbind(-1)
+    u = q[..., 1:]
+    zero = torch.zeros_like(x)
+    skew = torch.stack((zero, -z, y, z, zero, -x, -y, x, zero), -1).reshape(-1, 3, 3)
+    identity = torch.eye(3, device=q.device, dtype=q.dtype)
+    matrix = ((w.square() - u.square().sum(-1))[:, None, None] * identity
+              + 2 * u[..., None] * u[:, None, :] + 2 * w[:, None, None] * skew)
+    return matrix * scale[:, None, :]
 
 
 def sh0_rgb(coefficients):

@@ -13,7 +13,7 @@ import yaml
 from .frozen_map import load_model, render_model
 from .geometry import so3_exp
 from .losses import photometric
-from .mapping import COLOR_TRANSFER, load_native_sequence, write_json
+from .mapping_io import COLOR_TRANSFER, load_native_sequence, write_json
 from .metrics import Metrics, average
 
 # Image reduction factor, iterations, initial angle LR (rad), center LR (fraction of depth).

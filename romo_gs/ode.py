@@ -98,7 +98,7 @@ def se3_exp(twist):
 
 
 class ODECameraCompensator:
-    """MODP camera interface and shutter dynamics for a frozen sequence of ORB poses."""
+    """Shared online/offline compensator for midpoint poses and intra-exposure motion."""
 
     def __init__(self, frames, config, pose_config):
         self.motion = ResidualMotion(frames, config).to(pose_config["device"])

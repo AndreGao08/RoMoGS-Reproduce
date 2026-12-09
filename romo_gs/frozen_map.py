@@ -1,4 +1,4 @@
-"""Load a frozen MODP point cloud and render a sharp RoMo-GS view."""
+"""Read and write 3DGS point clouds and render sharp views of either trainer’s map."""
 
 import numpy as np
 from math import isqrt
@@ -7,8 +7,7 @@ import torch
 import torch.nn.functional as F
 
 from .cuda_renderer import rasterize
-from .geometry import eval_sh, project_parameters, sh0_rgb
-from .exposure_mapping import basis_from_quaternion
+from .geometry import basis_from_quaternion, eval_sh, project_parameters, sh0_rgb
 from .render import tile_lists
 
 

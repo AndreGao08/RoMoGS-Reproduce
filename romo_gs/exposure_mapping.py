@@ -8,7 +8,7 @@ import torch.nn.functional as F
 
 from .cuda_renderer import rasterize, rasterize_ode
 from .full_lm import full_lm_step
-from .geometry import Camera, project_parameters, sh0_rgb
+from .geometry import Camera, basis_from_quaternion, project_parameters, sh0_rgb
 from .losses import log_response, ssim_map
 from .ode import build_segments, projected_nodes, residual_penalty
 from .render import opacity_score_buffer, tile_lists
@@ -207,18 +207,6 @@ def online_lm_refinement(model, camera, reference, color_transfer, iterations, *
             splats["opacities"].copy_(opacity.reshape(splats["opacities"].shape))
             splats["sh0"].copy_(color[:, None])
     return accepted
-
-
-def basis_from_quaternion(rotation, scale):
-    q = F.normalize(rotation, dim=-1)
-    w, x, y, z = q.unbind(-1)
-    u = q[..., 1:]
-    zero = torch.zeros_like(x)
-    skew = torch.stack((zero, -z, y, z, zero, -x, -y, x, zero), -1).reshape(-1, 3, 3)
-    identity = torch.eye(3, device=q.device, dtype=q.dtype)
-    matrix = ((w.square() - u.square().sum(-1))[:, None, None] * identity
-              + 2 * u[..., None] * u[:, None, :] + 2 * w[:, None, None] * skew)
-    return matrix * scale[:, None, :]
 
 
 def attach_exposure_integrated_renderer(

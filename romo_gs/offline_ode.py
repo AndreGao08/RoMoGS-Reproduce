@@ -11,11 +11,10 @@ import torch.nn.functional as F
 import yaml
 
 from .cuda_renderer import rasterize_ode
-from .exposure_mapping import basis_from_quaternion
 from .frozen_map import save_model
-from .geometry import SH0, eval_sh, project_parameters
+from .geometry import SH0, basis_from_quaternion, eval_sh, project_parameters
 from .losses import photometric
-from .mapping import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
+from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
 from .ode import ODECameraCompensator, build_segments, projected_nodes, residual_penalty
 
 

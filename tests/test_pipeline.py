@@ -1,10 +1,11 @@
+import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from romo_gs import pipeline
-from romo_gs.report import MODES, STAGES, aggregate
+from romo_gs.report import MODES, STAGES, aggregate, markdown
 
 
 @pytest.mark.parametrize("replay", [False, True])
@@ -47,3 +48,17 @@ def test_stage_means_weight_each_scene_equally():
     totals = aggregate(scenes)
     assert totals["online"]["native_orb"]["mean"]["psnr"] == 25
     assert totals["refined"]["test_pose_opt"]["mean"]["psnr"] == 27
+
+
+@pytest.mark.parametrize("steps", [(10, 20), (15000, 30000)])
+def test_offline_report_labels_follow_checkpoint_iterations(steps):
+    archive = pipeline.ROOT / "docs/validation/orb-ode-offline-results.json"
+    data = json.loads(archive.read_text())
+    for scene in data["scenes"].values():
+        scene["training_controls"].update(snapshot_iteration=steps[0], iterations=steps[1])
+    report = markdown(data)
+    for step in steps:
+        label = f"offline {step:,}"
+        assert f"| {label} | **Mean** |" in report
+        assert f"| {label.capitalize()} center % |" in report
+    assert "| online |" not in report and "| refined |" not in report

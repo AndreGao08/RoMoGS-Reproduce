@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .mapping import ONLINE_DIR, load_native_sequence, write_json
+from .mapping_io import ONLINE_DIR, load_native_sequence, write_json
 from .metrics import Metrics, average
 from .protocol import SCENES, TEST_IDS
 from .pose_accuracy import aligned_rmse, fit_training, llff_truth
@@ -49,6 +49,10 @@ def evaluate_scene(work, truth, metrics, device):
                   initial_training_pose_rmse=aligned_rmse(initial, truth, train, initial_fit), stages={})
     result["training_controls"].update(exposure_model=control.get("exposure_model", "linear"))
     result["training_controls"].update({k: v for k, v in control.items() if k.startswith("ode_")})
+    if control.get("trainer") == "offline":
+        for key in ("camera_extent", "opacity_reset_interval", "opacity_reset_value", "post_reset_camera_pause"):
+            if key in control:
+                result["training_controls"][key] = control[key]
     if control.get("pose_update") == "ode_compensator" and control.get("trainer") != "offline":
         result["training_controls"].update({k: control[k] for k in (
             "pose_update", "pose_refine_init_steps", "refine_motion", "post_refine_ode_dynamics",
@@ -87,8 +91,23 @@ def aggregate(scenes):
 
 def markdown(data, results_filename="results.json"):
     scenes = data["scenes"]
+    labels = {}
+    for name, scene in scenes.items():
+        controls = scene.get("training_controls", {})
+        labels[name] = (tuple(f"offline {controls[key]:,}" for key in ("snapshot_iteration", "iterations"))
+                        if controls.get("trainer") == "offline" else STAGES)
+    # Reports can also be assembled from checkpoints with different training budgets.
+    schedules = set(labels.values())
+    common = next(iter(schedules)) if len(schedules) == 1 else ("first snapshot", "final snapshot")
     covered = sum(len(s["test_ids"]) for s in scenes.values())
-    lines = ["# Native ORB-SLAM3 RoMo-GS validation", "",
+    offline_only = all(scene.get("training_controls", {}).get("trainer") == "offline" for scene in scenes.values())
+    title = "# Native ORB-SLAM3 RoMo-GS validation"
+    if offline_only:
+        title += " · offline bundle adjustment"
+    timing_note = "Mapping time is cumulative through each snapshot. Evaluation time covers all scored views in a scene."
+    if offline_only:
+        timing_note += " Offline stages give the number of shuffled single-frame training updates."
+    lines = [title, "",
              f"Seed {data['seed']}. The forward tracker visited frames 0–33 in each scene. "
              f"The evaluation covers {covered} of {len(TEST_IDS) * len(scenes)} held-out sharp views. "
              "The mapper triangulated landmarks from covered training views and normalized their median depth "
@@ -98,23 +117,20 @@ def markdown(data, results_filename="results.json"):
              "at reduction factors 12, 4, 2 and 1. The fit retains the checkpoint with the lowest "
              "full-resolution loss, including the initial pose.", "",
              "Scores average covered views within each scene, then weight scenes equally. "
-             "Mapping time is cumulative through each snapshot. Evaluation time covers all scored views in a scene.", "",
+             + timing_note, "",
              "| Stage | Scene | Gaussians | Map s | Native PSNR | SSIM | LPIPS | Eval s | "
              "Fitted PSNR | SSIM | LPIPS | Eval s |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    for stage in STAGES:
+    for idx, stage in enumerate(STAGES):
         rows = [(name, scene["stages"][stage]) for name, scene in scenes.items()]
         for name, row in [*rows, ("**Mean**", data["equal_weight_scene_means"][stage])]:
-            cells = [stage, name, f"{row['gaussians']:,.0f}", f"{row['mapping_seconds']:.1f}"]
+            cells = [labels.get(name, common)[idx], name, f"{row['gaussians']:,.0f}", f"{row['mapping_seconds']:.1f}"]
             for mode in MODES:
                 cells.extend(f"{row[mode]['mean'][k]:.3f}" for k in METRICS)
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
     for name, scene in scenes.items():
         controls = scene.get("training_controls", {})
-        if controls.get("trainer") == "offline":
-            lines.extend(["", f"{name} used offline bundle adjustment. Online and refined columns correspond to "
-                          f"{controls['snapshot_iteration']:,} and {controls['iterations']:,} single-frame updates."])
         if controls.get("exposure_model") == "ode":
             lines.extend(["", f"{name} used Neural ODE exposure integration with "
                           f"{controls['ode_quad_points']}-point quadrature and up to "
@@ -126,8 +142,9 @@ def markdown(data, results_filename="results.json"):
                   "Each trajectory receives its own robust Sim(3) alignment on covered training cameras. "
                   "Center RMSE is a percentage of the bounding-box diagonal of all official training centers. "
                   "Rotation RMSE is in degrees.", "",
-                  "| Scene | Train / test | Initial center % | Online center % | Refined center % | "
-                  "Initial ° | Online ° | Refined ° |", "|---|---:|---:|---:|---:|---:|---:|---:|"])
+                  f"| Scene | Train / test | Initial center % | {common[0].capitalize()} center % | "
+                  f"{common[1].capitalize()} center % | Initial ° | {common[0].capitalize()} ° | "
+                  f"{common[1].capitalize()} ° |", "|---|---:|---:|---:|---:|---:|---:|---:|"])
     for name, scene in scenes.items():
         stats = [scene["initial_training_pose_rmse"], *(scene["stages"][s]["training_pose_rmse"] for s in STAGES)]
         cells = [name, f"{len(scene['train_ids'])} / {len(scene['test_ids'])}"]
