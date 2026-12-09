@@ -39,10 +39,15 @@ class Frame:
 def initialize(observations, degree, max_gaussians):
     """Merge train landmarks in world coordinates and color from all covered train images."""
     centers = torch.stack([o.camera.center for o in observations])
-    extent = max(1e-4, 1.1 * float((centers - centers.mean(0)).norm(dim=-1).max()))
+    origin = centers.mean(0)
+    cam_extent = max(1e-4, 1.1 * float((centers - origin).norm(dim=-1).max()))
     points = torch.cat([o.landmarks[:, :3] for o in observations]).cpu().numpy()
     if not len(points):
         raise ValueError("Training frames contain no triangulated ORB landmarks")
+    # Forward-facing cameras can sit in a narrow patch relative to scene depth.
+    # Anchor Gaussian scale thresholds and position LR to landmark distance as well.
+    landmark_extent = float(np.median(np.linalg.norm(points - origin.cpu().numpy(), axis=1)))
+    extent = max(cam_extent, landmark_extent)
     _, groups = np.unique(np.rint(points / (extent * 1e-5)), axis=0, return_inverse=True)
     counts = np.bincount(groups)
     xyz = np.column_stack([np.bincount(groups, weights=axis) / counts for axis in points.T])
@@ -173,10 +178,12 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
     rng = np.random.default_rng(seed)
     indices = sequence.train_ids
     observations = [sequence.load(i, 0, "cuda") for i in indices]
+    centers = torch.stack([o.camera.center for o in observations])
+    cam_extent = max(1e-4, 1.1 * float((centers - centers.mean(0)).norm(dim=-1).max()))
     splats, extent = initialize(observations, sh_degree, max_gaussians)
     initial_count = len(splats["means"])
     optimizer = scene_optimizer(splats, extent)
-    pose_lr = .001 * extent if pose_lr is None else pose_lr
+    pose_lr = .001 * cam_extent if pose_lr is None else pose_lr
     ode = ODECameraCompensator(len(sequence), cfg, dict(device="cuda", lr=pose_lr, rot_lr=pose_rot_lr,
                                                         anchor_first=True))
     views, frames, targets = {}, {}, {}
@@ -196,7 +203,8 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                    refine_motion=False, depth_based_init=False, anchor_index=indices[0],
                    base_velocity_source=base_velocity, iterations=iterations, snapshot_iteration=middle,
                    seed=seed, pose_lr=pose_lr, pose_rot_lr=pose_rot_lr, final_pose_lr_factor=.02,
-                   sh_degree=sh_degree, color_transfer=COLOR_TRANSFER, extent=extent, min_scale_ratio=10.,
+                   sh_degree=sh_degree, color_transfer=COLOR_TRANSFER, extent=extent,
+                   camera_extent=cam_extent, min_scale_ratio=10.,
                    lambda_g=1., densify_grad_threshold=densify_grad_threshold, max_gaussians=max_gaussians,
                    opacity_reset_interval=opacity_reset_interval,
                    opacity_reset_value=OPACITY_RESET_VALUE, post_reset_camera_pause=POST_RESET_CAMERA_PAUSE,
