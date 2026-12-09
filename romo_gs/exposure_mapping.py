@@ -6,10 +6,11 @@ import math
 import torch
 import torch.nn.functional as F
 
-from .cuda_renderer import rasterize
+from .cuda_renderer import rasterize, rasterize_ode
 from .full_lm import full_lm_step
 from .geometry import Camera, project_parameters, sh0_rgb
 from .losses import log_response, ssim_map
+from .ode import build_segments, projected_nodes, residual_penalty
 from .render import opacity_score_buffer, tile_lists
 
 
@@ -20,9 +21,10 @@ def active_groups(model):
 class LogScaleRatioLoss(torch.nn.Module):
     """Penalize axis ratios independently of a Gaussian's absolute size."""
 
-    def __init__(self, config):
+    def __init__(self, config, ode_reg_weight=0.):
         super().__init__()
         self.weight = config["lambda_g"]
+        self.ode_reg_weight = ode_reg_weight
         self.log_limit = math.log(config["min_scale_ratio"])
 
     def forward(self, model, level=-1):
@@ -34,7 +36,10 @@ class LogScaleRatioLoss(torch.nn.Module):
         if len(log_scales) == 0:
             return log_scales.sum()
         log_ratios = log_scales.amax(dim=1) - log_scales.amin(dim=1)
-        return self.weight * (log_ratios - self.log_limit).clamp_min(0).square().mean()
+        penalty = self.weight * (log_ratios - self.log_limit).clamp_min(0).square().mean()
+        if self.ode_reg_weight:
+            penalty = penalty + self.ode_reg_weight * model.ode_residual_penalty
+        return penalty
 
 
 class HessianOnlinePruning:
@@ -219,10 +224,14 @@ def basis_from_quaternion(rotation, scale):
 def attach_exposure_integrated_renderer(
     gaussian_models, sequence, exposure_seconds, color_transfer, *,
     pruning=None, motion_lr=.04, motion_linear_scale=.08, motion_angular_scale=.04,
+    ode=None, ode_config=None,
 ):
     """Optimize per-camera shutter motion with independent Adam step counters."""
-    motion = [torch.nn.Parameter(torch.zeros(6, device="cuda")) for _ in range(len(sequence))]
-    optimizer = torch.optim.Adam(motion, lr=motion_lr)
+    if ode is None:
+        motion = [torch.nn.Parameter(torch.zeros(6, device="cuda")) for _ in range(len(sequence))]
+        optimizer = torch.optim.Adam(motion, lr=motion_lr)
+    else:
+        optimizer = ode.dynamics_optimizer
     active = ContextVar("active_modp_cameras")
     original_single = gaussian_models.GaussianModel.render_3dgs
     original_batch = gaussian_models.GaussianModel.render_batch_3dgs
@@ -230,6 +239,9 @@ def attach_exposure_integrated_renderer(
     def camera_motion(index, reference):
         record = sequence.records[index]
         exposure = 0.0 if record["split"] == "test" else exposure_seconds
+        if ode is not None:
+            return (reference.new_tensor(sequence.velocity[index]), reference.new_tensor(sequence.angular[index]),
+                    exposure)
         velocity = reference.new_tensor(record.get("velocity", sequence.velocity[index]))
         angular = reference.new_tensor(record.get("angular", sequence.angular[index]))
         if exposure > 0:
@@ -245,14 +257,14 @@ def attach_exposure_integrated_renderer(
         return Camera(intrinsics, rotation, center, velocity, angular, exposure, height, width, antialias)
 
     def one(self, camera, *args, **kwargs):
-        restore = active.set([camera])
+        restore = active.set((self, [camera]))
         try:
             return original_single(self, camera, *args, **kwargs)
         finally:
             active.reset(restore)
 
     def batch(self, cameras, *args, **kwargs):
-        restore = active.set(cameras)
+        restore = active.set((self, cameras))
         try:
             return original_batch(self, cameras, *args, **kwargs)
         finally:
@@ -260,7 +272,8 @@ def attach_exposure_integrated_renderer(
 
     def rasterization(*, means, quats, scales, opacities, colors, viewmats, Ks, width, height,
                       rasterize_mode, render_mode, sh_degree, **options):
-        cameras = active.get()
+        model, cameras = active.get()
+        penalty = 0.
         score_index = None
         if (pruning is not None and pruning.current is not None
                 and pruning.remaining == 1 and torch.is_grad_enabled()):
@@ -271,26 +284,47 @@ def attach_exposure_integrated_renderer(
 
         basis = basis_from_quaternion(quats, scales)
         colors = sh0_rgb(colors[:, 0])
-        output = []
-        alpha = []
+        views = []
         for i in range(len(cameras)):
             cam, world_to_camera, K = cameras[i], viewmats[i], Ks[i]
             intrinsics = torch.stack((K[0, 0], K[1, 1], K[0, 2] - 0.5, K[1, 2] - 0.5))
             camera = exposure_camera(cam, world_to_camera, intrinsics, height, width, rasterize_mode == "antialiased")
+            views.append(camera)
+
+        trajectories = {}
+        if ode is not None:
+            blurred = [i for i, camera in enumerate(views) if camera.exposure > 0]
+            if blurred:
+                residuals, (rotations, centers) = ode.trajectory(
+                    [cameras[i] for i in blurred], [views[i] for i in blurred]
+                )
+                trajectories = dict(zip(blurred, zip(rotations.unbind(), centers.unbind())))
+                if ode_config.ode_reg_weight and torch.is_grad_enabled():
+                    penalty = residual_penalty(residuals)
+        output = []
+        alpha = []
+        for i, camera in enumerate(views):
             exposure = camera.exposure
             proj = project_parameters(means, basis, opacities, colors, camera)
-            tiles = tile_lists(proj[0], proj[2], proj[3], proj[6], exposure, height, width, 8, compact=True)
             record_score = i == score_index
             score = opacity_score_buffer(proj, camera, pruning.score_for(means, len(cameras))) if record_score else None
-            render_mode_at_view = "analytic" if exposure > 0 else "sharp"
-            rgb = rasterize(proj, tiles, height, width, exposure, render_mode_at_view, 5, score, color_transfer,
-                            expected_depth=render_mode == "RGB+ED",
-                            observed=pruning.observed if record_score else None)
+            options = dict(expected_depth=render_mode == "RGB+ED",
+                           observed=pruning.observed if record_score else None)
+            if i in trajectories:
+                nodes, valid = projected_nodes(means, camera, trajectories[i])
+                segments = build_segments(nodes, proj[1], ode_config)
+                rgb = rasterize_ode(proj, segments, valid, camera, ode_config, score, color_transfer, **options)
+            else:
+                tiles = tile_lists(proj[0], proj[2], proj[3], proj[6], exposure, height, width, 8, compact=True)
+                mode = "analytic" if exposure > 0 else "sharp"
+                rgb = rasterize(proj, tiles, height, width, exposure, mode, 5, score, color_transfer, **options)
             rgba = rgb.rgb
             if render_mode == "RGB+ED":
                 rgba = torch.cat((rgba, rgb.expected_depth[..., None]), -1)
             output.append(rgba)
             alpha.append(rgb.coverage[..., None])
+        if ode is not None:
+            model.ode_residual_penalty = penalty
         output = torch.stack(output)
         alpha = torch.stack(alpha)
         return output, alpha, {}

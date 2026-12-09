@@ -1,4 +1,4 @@
-"""Track, map, and evaluate Deblur-NeRF scenes with the native ORB-SLAM3 RoMo-GS baseline."""
+"""Track, map, and evaluate Deblur-NeRF scenes with the native ORB-SLAM3 RoMo-GS exposure models."""
 import argparse
 import os
 from pathlib import Path

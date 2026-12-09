@@ -64,6 +64,20 @@ Record fresh forward tracks, map the scene, and evaluate both snapshots.
 scripts/run_orb_romo.sh --data data/deblurnerf --scene blurwine --seed 7 --output "$run_dir/fresh"
 ```
 
+Add `--exposure-model ode` for a single Neural ODE camera compensator. Its base uses
+the frozen ORB pose and finite-difference body velocity. Each training camera learns
+a midpoint twist initialized at zero, with the first training midpoint fixed. A shared
+vector field and frame codes integrate from that twist in both shutter directions.
+DepthCov unprojects with the raw ORB pose. Both exposure models insert the current
+keyframe's Gaussians before joint optimization. The ODE defaults use five pose nodes,
+five-point quadrature, and up to eight quadratic segments per Gaussian.
+The CUDA path uses 8×8 tiles and a 3.5-standard-deviation radius. It applies the
+1/255 cutoff to the combined exposure alpha and stops at transmittance below 1e-5.
+`--ode-b-thresh` controls the midpoint deviation in ellipse standard deviations.
+Both map snapshots include the ODE controls in `control.json` and the five residual body
+twists (including the midpoint correction), frozen ORB velocities, and frame codes in `camera_motion.json`. Held-out views use the
+sharp renderer. The optional `--full-lm` update uses the linear renderer's Jacobian.
+
 To reproduce the verified capture geometry, replay the saved native tracks.
 
 ```bash

@@ -41,6 +41,13 @@ def evaluate_scene(work, truth, metrics, device):
                   training_controls={k: control[k] for k in ("pose_lr", "pose_rot_lr", "pose_opt_steps", "steps",
                                       "post_refinement_steps", "post_refine_pose", "full_lm", "hessian_prune_ratio")},
                   initial_training_pose_rmse=aligned_rmse(initial, truth, train, initial_fit), stages={})
+    result["training_controls"].update(exposure_model=control.get("exposure_model", "linear"))
+    result["training_controls"].update({k: v for k, v in control.items() if k.startswith("ode_")})
+    if control.get("pose_update") == "ode_compensator":
+        result["training_controls"].update({k: control[k] for k in (
+            "pose_update", "pose_refine_init_steps", "refine_motion", "post_refine_ode_dynamics",
+            "base_velocity_source", "depthcov_pose", "anchor_index",
+        )})
     for stage in STAGES:
         snapshot = run / ONLINE_DIR if stage == "online" else run
         poses = {slots[c["uid"]]: np.linalg.inv(c["pose"]) for c in read(snapshot / "tracked_info.json")["cameras"]}
@@ -97,6 +104,12 @@ def markdown(data, results_filename="results.json"):
                 cells.extend(f"{row[mode]['mean'][k]:.3f}" for k in METRICS)
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
+    for name, scene in scenes.items():
+        controls = scene.get("training_controls", {})
+        if controls.get("exposure_model") == "ode":
+            lines.extend(["", f"{name} used Neural ODE exposure integration with "
+                          f"{controls['ode_quad_points']}-point quadrature and up to "
+                          f"{controls['ode_max_segments']} segments per Gaussian."])
     paper = data["paper_table_1"]
     lines.extend(["", f"RoMo-GS reports five-scene means of {paper['psnr']:.3f} dB PSNR, "
                   f"{paper['ssim']:.3f} SSIM, {paper['lpips']:.3f} LPIPS and {paper['gaussians']:,} Gaussians. "

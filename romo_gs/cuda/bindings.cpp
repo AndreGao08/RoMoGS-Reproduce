@@ -23,7 +23,23 @@ std::vector<at::Tensor> swept_tile_entries(const at::Tensor& center, const at::T
     const at::Tensor& depth, const at::Tensor& covariance,
     double exposure, int height, int width, int size, double radius);
 
+std::vector<at::Tensor> ode_tiles(at::Tensor segments, at::Tensor depth, at::Tensor covariance,
+    int height, int width, float radius, int tile);
+std::vector<at::Tensor> ode_forward(at::Tensor splats, at::Tensor segments, at::Tensor ids,
+    at::Tensor masks, at::Tensor offsets, int height, int width, float radius, int order, bool ed, int tile);
+std::vector<at::Tensor> ode_backward(at::Tensor splats, at::Tensor segments, at::Tensor ids,
+    at::Tensor masks, at::Tensor offsets, at::Tensor transmission, at::Tensor last, at::Tensor grad,
+    at::Tensor score, at::Tensor observed, int height, int width, float radius, int order, bool ed, int tile);
+
+at::Tensor ode_segments(at::Tensor nodes, at::Tensor conics, int capacity, float threshold, int order);
+at::Tensor ode_segments_backward(at::Tensor segments, at::Tensor grad);
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+    module.def("ode_segments", &ode_segments);
+    module.def("ode_segments_backward", &ode_segments_backward);
+    module.def("ode_tiles", &ode_tiles);
+    module.def("ode_forward", &ode_forward);
+    module.def("ode_backward", &ode_backward);
     using pybind11::arg;
     module.def("forward", &raster_forward, arg("packed"), arg("ids"), arg("offsets"),
                arg("height"), arg("width"), arg("tile"), arg("minimum_a"), arg("analytic"),

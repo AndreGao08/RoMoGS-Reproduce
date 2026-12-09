@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from dataclasses import asdict
 from functools import partial
 from hashlib import sha256
 import json
@@ -25,6 +26,7 @@ from .exposure_mapping import (
     online_lm_refinement,
     use_depth_based_initialization,
 )
+from .ode import ODECameraCompensator, ODEConfig, residual_penalty
 from .protocol import TRAIN_IDS
 from .sequence import Sequence, verify_tracking_only_holdout
 
@@ -66,7 +68,8 @@ def load_native_sequence(path):
 class TrainingFrames:
     """MODP dataset adapter restricted to covered blurred training frames."""
 
-    def __init__(self, sequence):
+    def __init__(self, sequence, compensator=None):
+        self.compensator = compensator
         self.seq = sequence
         self.indices = sequence.train_ids
         self.get_vignette = None
@@ -95,7 +98,13 @@ class TrainingFrames:
         return self.camera(self.indices[0], with_landmarks=False)
 
     def __iter__(self):
-        return (self.camera(i) for i in self.indices)
+        for i in self.indices:
+            cam = self.camera(i)
+            # MODP only calls add_cam for keyframes, but local windows may also
+            # render ordinary training frames. Give both the same midpoint source.
+            if self.compensator is not None:
+                self.compensator.add_cam(cam)
+            yield cam
 
 
 def mapping_config(modp, output, *, pose_lr=1.5e-4, pose_rot_lr=7.5e-5, pose_opt_steps=25,
@@ -123,7 +132,7 @@ def mapping_config(modp, output, *, pose_lr=1.5e-4, pose_rot_lr=7.5e-5, pose_opt
 
 
 def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
-                 sequence, global_steps, post_refine_pose):
+                 sequence, global_steps, post_refine_pose, exposure_model="linear", ode_config=None):
     cfg = mapper.configs
     pose = cfg["Mapper"]["CameraOptimizer"]
     control = dict(
@@ -142,6 +151,15 @@ def save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
         min_scale_ratio=cfg["Loss"]["min_scale_ratio"], lambda_g=cfg["Loss"]["lambda_g"],
         full_lm=full_lm, hessian_prune_ratio=hessian_prune_ratio,
     )
+    control.update(exposure_model=exposure_model, analytic=exposure_model == "linear")
+    if exposure_model == "ode":
+        for key in ("motion_adam", "motion_lr", "motion_linear_scale", "motion_angular_scale"):
+            del control[key]
+        control.update(asdict(ode_config), pose_update="ode_compensator", refine_motion=False,
+                       post_refine_motion=False, post_refine_ode_dynamics=True,
+                       pose_refine_init_steps=pose["pose_refine_init_steps"],
+                       anchor_index=sequence.train_ids[0], base_velocity_source="orb_finite_difference",
+                       depthcov_pose="raw_orb")
     optimizers = mapper.gaussians.gaussian_groups[0].optimizers
     for name in ("means", "scales", "opacities"):
         control[f"{name}_lr"] = optimizers[name].param_groups[0]["lr"]
@@ -278,20 +296,30 @@ def refine_map_and_motion(mapper, output, seed, train_ids, global_steps, post_re
 
 
 @torch.no_grad()
-def save_motion(output, camera_motion, train_ids):
+def save_motion(output, camera_motion, train_ids, ode=None):
     ref = torch.empty(0, device="cuda")
     rows = []
     for uid in train_ids:
         linear, angular, exposure = camera_motion(uid, ref)
         rows.append(dict(dataset_index=uid, velocity=linear.tolist(), angular=angular.tolist(),
                          exposure_seconds=exposure))
+        if ode is not None:
+            residual = ode.motion(uid, ode.initial(uid, False))
+            rows[-1].update(node_times=[0., .25, .5, .75, 1.], residual_body_twists=residual.tolist(),
+                            condition_code=ode.motion.codes[uid].tolist(), residual_penalty=residual_penalty(residual).item())
     write_json(output / "camera_motion.json", rows)
 
 
 def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
                  hessian_prune_ratio=0., pose_lr=1.5e-4, pose_rot_lr=7.5e-5,
-                 pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False):
+                 pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False,
+                 exposure_model="linear", **ode_options):
     """Train one prepared scene and save its online and refined maps for evaluation."""
+    ode_config = ODEConfig(**ode_options)
+    if exposure_model not in ("linear", "ode"):
+        raise ValueError("Expected a linear or ode exposure model")
+    if full_lm and exposure_model == "ode":
+        raise ValueError("--full-lm requires the linear rasterizer's analytic JVP and diagonal")
     if not 0 <= seed < 2**32:
         raise ValueError("Expected an unsigned 32-bit seed")
     if not isfinite(hessian_prune_ratio) or not 0 <= hessian_prune_ratio < 1:
@@ -313,37 +341,44 @@ def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
         np.random.seed(seed)
         torch.manual_seed(seed)
         torch.set_num_threads(4)
-        frames = TrainingFrames(sequence)
         config = mapping_config(modp, output, pose_lr=pose_lr, pose_rot_lr=pose_rot_lr,
                                 pose_opt_steps=pose_opt_steps, optimization_iters=optimization_iters)
+        pose_config = config["Mapper"]["CameraOptimizer"]
+        if exposure_model == "ode":
+            # Disable MODP's own embedding allocation. The compensator owns every camera update.
+            pose_config["use_camera_opt"] = False
         output.mkdir(parents=True)
         (output / "config.yaml").write_text(yaml.safe_dump(config))
         pruning = HessianOnlinePruning(hessian_prune_ratio) if hessian_prune_ratio else None
         with restore_vendor_hooks(scene_mapper, gaussian_models):
+            ode = ODECameraCompensator(len(sequence), ode_config, pose_config) if exposure_model == "ode" else None
             motion, exposure_camera, camera_motion = attach_exposure_integrated_renderer(
                 gaussian_models, sequence, EXPOSURE_SECONDS, COLOR_TRANSFER,
                 pruning=pruning, motion_lr=.04, motion_linear_scale=.08,
-                motion_angular_scale=.04,
+                motion_angular_scale=.04, ode=ode, ode_config=ode_config,
             )
+            frames = TrainingFrames(sequence, ode)
             scene_mapper.load_dataset = lambda _: frames
             mapper = scene_mapper.SceneMapper(config)
             save_control(output, manifest, mapper, seed, full_lm, hessian_prune_ratio,
-                         sequence, global_steps, post_refine_pose)
-            mapper.gaussian_loss = LogScaleRatioLoss(config["Loss"])
-            mapper.camera_optimizer = CameraPoseOptimizer(
-                len(sequence), config["Mapper"]["CameraOptimizer"])
+                         sequence, global_steps, post_refine_pose, exposure_model, ode_config)
+            mapper.gaussian_loss = LogScaleRatioLoss(config["Loss"], ode_config.ode_reg_weight if ode is not None else 0.)
+            if ode is None:
+                mapper.camera_optimizer = CameraPoseOptimizer(len(sequence), pose_config)
+            else:
+                mapper.camera_optimizer = ode
             check_insertion = configure_online(mapper, gaussian_models, motion, exposure_camera, pruning, full_lm)
             start = perf_counter()
             state, _ = mapper.run()
             check_insertion()
             verify_export(exported_cameras(output), sequence.train_ids)
             save_online_snapshot(output)
-            save_motion(output / ONLINE_DIR, camera_motion, sequence.train_ids)
+            save_motion(output / ONLINE_DIR, camera_motion, sequence.train_ids, ode)
             online_seconds = perf_counter() - start
             refine_map_and_motion(mapper, output, seed, sequence.train_ids, global_steps, post_refine_pose)
             mapping_seconds = perf_counter() - start
             verify_export(exported_cameras(output), sequence.train_ids)
-            save_motion(output, camera_motion, sequence.train_ids)
+            save_motion(output, camera_motion, sequence.train_ids, ode)
         summary = dict(source=sequence.source, seed=seed, method="RoMo-GS native ORB photometric",
                        training_dataset_indices=list(sequence.train_ids), train_frames=len(sequence.train_ids),
                        keyframes=int(state["num_keyframes"]), mapping_seconds=mapping_seconds, online_seconds=online_seconds)
@@ -354,6 +389,19 @@ def map_sequence(*, modp, manifest, output, seed=7, full_lm=False,
 
 
 def add_training_arguments(parser):
+    parser.add_argument("--exposure-model", choices=("linear", "ode"), default="linear")
+    defaults = ODEConfig()
+    parser.add_argument("--ode-hidden-dim", type=int, default=defaults.ode_hidden_dim)
+    parser.add_argument("--ode-cond-dim", type=int, default=defaults.ode_cond_dim)
+    parser.add_argument("--ode-lr", type=float, default=defaults.ode_lr, help="Shared ODE vector field learning rate")
+    parser.add_argument("--ode-code-lr", type=float, default=defaults.ode_code_lr,
+                        help="Per-frame ODE condition code learning rate")
+    parser.add_argument("--ode-reg-weight", type=float, default=defaults.ode_reg_weight)
+    parser.add_argument("--ode-quad-points", type=int, choices=(5, 7), default=defaults.ode_quad_points)
+    parser.add_argument("--ode-b-thresh", type=float, default=defaults.ode_b_thresh,
+                        help="Maximum midpoint deviation in midpoint ellipse standard deviations before splitting")
+    parser.add_argument("--ode-max-segments", type=int, default=defaults.ode_max_segments)
+    parser.add_argument("--ode-radius", type=float, default=defaults.ode_radius)
     parser.add_argument("--seed", type=int, default=7, help="Unsigned 32-bit mapping seed (default: 7)")
     parser.add_argument("--pose-lr", type=float, default=1.5e-4)
     parser.add_argument("--pose-rot-lr", type=float, default=7.5e-5)
@@ -361,7 +409,7 @@ def add_training_arguments(parser):
     parser.add_argument("--optimization-iters", type=int, default=100)
     parser.add_argument("--global-steps", type=int, default=GLOBAL_STEPS)
     parser.add_argument("--post-refine-pose", action="store_true")
-    parser.add_argument("--full-lm", action="store_true", help="Enable the optional keyframe Gaussian LM update")
+    parser.add_argument("--full-lm", action="store_true", help="Enable the linear exposure model's optional keyframe Gaussian LM update")
     parser.add_argument("--hessian-prune-ratio", type=float, default=0.,
                         help="Optional fraction pruned by the Hessian criterion at scheduled pruning events")
 

@@ -14,7 +14,8 @@ def extension():
     src = Path(__file__).resolve().with_name("cuda")
     return load(
         name="romo_gs_exposure_cuda",
-        sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu")],
+        sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu",
+                                                  "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu")],
         extra_cflags=["-O2"],
         extra_cuda_cflags=["-O3"],
     )
@@ -106,3 +107,52 @@ def rasterize(projection, tiles, height, width, exposure, mode, samples, score, 
         depth_image = depth_sum / coverage.detach().clamp_min(1e-8)
     rgb = state[..., :3]
     return Render(encode_display(rgb, color_transfer), coverage, visible, depth_image)
+
+
+ODE_TILE_SIZE = 8
+
+
+@torch.no_grad()
+def ode_tile_list(segments, depth, covariance, height, width, radius, tile=ODE_TILE_SIZE):
+    keys, ids, masks = extension().ode_tiles(segments, depth.contiguous(), covariance.contiguous(),
+                                            height, width, radius, tile)
+    keys, order = keys.sort(stable=True)
+    count = ((height + tile - 1) // tile) * ((width + tile - 1) // tile)
+    edges = torch.arange(count + 1, device=keys.device) << 32
+    offsets = torch.searchsorted(keys, edges, out_int32=True)
+    return ids[order], masks[order], offsets
+
+
+class _ODEComposite(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, splats, segments, ids, masks, offsets, score, observed, settings):
+        out, transmission, last = extension().ode_forward(splats, segments, ids, masks, offsets, *settings)
+        ctx.save_for_backward(splats, segments, ids, masks, offsets, transmission, last)
+        ctx.score, ctx.observed, ctx.settings = score, observed, settings
+        return out
+
+    @staticmethod
+    def backward(ctx, gradient):
+        dg, ds = extension().ode_backward(*ctx.saved_tensors, gradient.contiguous(), ctx.score,
+                                         ctx.observed, *ctx.settings)
+        return dg, ds, None, None, None, None, None, None
+
+
+def rasterize_ode(projection, segments, valid, camera, config, score, color_transfer,
+                  *, expected_depth=False, observed=None):
+    _, conic, _, depth, opacity, color, covariance = projection
+    depth = torch.where(valid, depth, 0.)
+    records = ode_tile_list(segments, depth, covariance, camera.height, camera.width, config.ode_radius)
+    radiance = decode_display(color, color_transfer)
+    splats = torch.cat((conic, opacity[:, None], radiance, depth[:, None]), dim=-1)
+    settings = (camera.height, camera.width, config.ode_radius, config.ode_quad_points, expected_depth, ODE_TILE_SIZE)
+    if score is None:
+        score = depth.new_empty(0)
+    if observed is None:
+        observed = records[0].new_empty(0)
+    image = _ODEComposite.apply(splats, segments, *records, score, observed, settings)
+    coverage = image[..., 3]
+    depth_image = image[..., 4] / coverage.clamp_min(1e-8) if expected_depth else None
+    visible = torch.zeros_like(valid)
+    visible[records[0]] = True
+    return Render(encode_display(image[..., :3], color_transfer), coverage, visible, depth_image)
