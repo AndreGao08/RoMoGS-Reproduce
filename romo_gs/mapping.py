@@ -314,7 +314,7 @@ def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
                  hessian_prune_ratio=0., pose_lr=None, pose_rot_lr=None,
                  pose_opt_steps=25, optimization_iters=100, global_steps=GLOBAL_STEPS, post_refine_pose=False,
                  exposure_model="linear", trainer="online", iterations=30000, sh_degree=None, ode_base_velocity=None,
-                 max_gaussians=300000, densify_grad_threshold=.0002, **ode_options):
+                 max_gaussians=300000, densify_grad_threshold=.0002, opacity_reset_interval=0, **ode_options):
     """Train one prepared scene and save its online and refined maps for evaluation."""
     ode_config = ODEConfig(**ode_options)
     if exposure_model not in ("linear", "ode"):
@@ -350,7 +350,9 @@ def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
         from .offline_ode import train
         return train(sequence, manifest, output, ode_config, seed=seed, iterations=iterations,
                      sh_degree=sh_degree, base_velocity=ode_base_velocity, pose_lr=pose_lr,
-                     pose_rot_lr=pose_rot_lr, max_gaussians=max_gaussians, densify_grad_threshold=densify_grad_threshold)
+                     pose_rot_lr=pose_rot_lr, max_gaussians=max_gaussians,
+                     densify_grad_threshold=densify_grad_threshold,
+                     opacity_reset_interval=opacity_reset_interval)
     if modp is None:
         raise ValueError("Online mapping requires --modp")
     modp = Path(modp).resolve()
@@ -421,6 +423,8 @@ def add_training_arguments(parser):
                         help="Frozen shutter velocity (online orb, offline zero)")
     parser.add_argument("--max-gaussians", type=int, default=300000, help="Offline density control cap")
     parser.add_argument("--densify-grad-threshold", type=float, default=.0002, help="Offline density control threshold")
+    parser.add_argument("--opacity-reset-interval", type=int, default=0,
+                        help="Offline opacity reset interval (0 disables resets)")
     defaults = ODEConfig()
     parser.add_argument("--ode-hidden-dim", type=int, default=defaults.ode_hidden_dim)
     parser.add_argument("--ode-cond-dim", type=int, default=defaults.ode_cond_dim)

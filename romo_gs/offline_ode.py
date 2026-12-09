@@ -158,9 +158,9 @@ def render_training(splats, frame, view, ode, cfg, degree):
 
 
 def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_velocity, pose_lr,
-          pose_rot_lr, max_gaussians, densify_grad_threshold):
-    if iterations < 2 or sh_degree not in range(4) or max_gaussians < 1:
-        raise ValueError("Expected at least two iterations, a positive Gaussian cap and SH degree 0..3")
+          pose_rot_lr, max_gaussians, densify_grad_threshold, opacity_reset_interval=0):
+    if iterations < 2 or sh_degree not in range(4) or max_gaussians < 1 or opacity_reset_interval < 0:
+        raise ValueError("Expected at least two iterations, a positive Gaussian cap, SH degree 0..3 and non-negative reset interval")
     if not math.isfinite(densify_grad_threshold) or densify_grad_threshold < 0:
         raise ValueError("Invalid density gradient threshold")
     try:
@@ -198,6 +198,7 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                    seed=seed, pose_lr=pose_lr, pose_rot_lr=pose_rot_lr, final_pose_lr_factor=.02,
                    sh_degree=sh_degree, color_transfer=COLOR_TRANSFER, extent=extent, min_scale_ratio=10.,
                    lambda_g=1., densify_grad_threshold=densify_grad_threshold, max_gaussians=max_gaussians,
+                   opacity_reset_interval=opacity_reset_interval,
                    opacity_reset_value=OPACITY_RESET_VALUE, post_reset_camera_pause=POST_RESET_CAMERA_PAUSE,
                    manifest=str(manifest), manifest_sha256=sha256(manifest.read_bytes()).hexdigest(),
                    training_dataset_indices=list(indices), **asdict(cfg))
@@ -278,8 +279,9 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                                online_seconds=online_seconds, mapping_seconds=elapsed,
                                initial_gaussians=initial_count, gaussians=len(splats["means"]), adc=events)
                 write_json(dest / "summary.json", summary)
-            # Score the fitted map at the checkpoint; reset opacity for the next update.
-            if step < 15000 and step % 3000 == 0:
+            # Optional opacity reset; disabled by default because sudden transparency
+            # shocks drive exposure-integrated ODE trajectories to over-smear.
+            if opacity_reset_interval and step < 15000 and step % opacity_reset_interval == 0:
                 reset_opacities(splats, optimizer)
                 camera_pause_until = step + POST_RESET_CAMERA_PAUSE
     return summary
