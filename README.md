@@ -4,7 +4,7 @@ A moving camera sweeps each projected Gaussian across the image. **Online mappin
 
 ![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
 
-[中文流程图解与渲染示例](docs/pipeline.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [52-step evaluation](docs/validation/shutter52-results.md) · [56-step evaluation](docs/validation/shutter56-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+[中文流程图解与渲染示例](docs/pipeline.zh.md) · [ODE 曝光深度、遮挡与 Gen3 实验](docs/ode-depth.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [52-step evaluation](docs/validation/shutter52-results.md) · [56-step evaluation](docs/validation/shutter56-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
 
 ## Quick start
 
@@ -75,6 +75,18 @@ Frame 0 lacks a direct pose in every scene. We average frames 8, 16, 24 and 32 w
 
 On the [default frozen online map](docs/validation/shutter52-train.json), modeling the shutter raises PSNR against blurred training RGB from 24.001 to 28.735 dB. The frozen offline map scores 36.768 dB with the integral and 34.242 dB with the ellipse. [The second capture](docs/validation/shutter56-train.json) uses the same diagnostic.
 
+## Time-varying depth during exposure
+
+With `--exposure-model ode`, both ODE trainers now reproject each Gaussian at the five existing RK4 poses. Each of the four intervals has its own footprint, camera-space depth and visibility order. The renderer composites each interval before averaging colors. All four share one batched tile sort. The separate `--stream` pipeline above is unchanged.
+
+On [142 frozen training views](docs/validation/ode-depth-physical.json), mean depth AbsRel against 41 independently composited time samples fell from 0.650% to 0.116%. RGB forward and backward time fell from 21.06 to 9.59 ms. See the [method, limitations, retrained sharp-view scores and Gen3 controls](docs/ode-depth.zh.md). The reference measures numerical integration error. The live FPS table uses the stream pipeline.
+
+```bash
+# Train one scene with the depth-aware shutter. Use --ode-midpoint for the historical control.
+scripts/run_orb_romo.sh --scene blurpool --trainer offline --exposure-model ode \
+  --iterations 3000 --seed 7 --output outputs/depth-aware-pool
+```
+
 Earlier stream runs used [46](docs/validation/stream-results.md) or [40 updates](docs/validation/anchor-results.md). The historical MODP and ODE results below use full-sequence trajectories and cover 24 test views.
 
 <details>
@@ -88,7 +100,7 @@ Earlier stream runs used [46](docs/validation/stream-results.md) or [40 updates]
 | Online | ODE | Same insertion schedule and SH-0 | A single ODE compensator learns midpoint and shutter corrections around the frozen ORB pose and finite-difference velocity. Global refinement fixes the training midpoints by default. |
 | Offline | ODE | Merged training-only ORB landmarks, progressive SH-0 through SH-3 | Jointly optimize the map, camera midpoints and shutter trajectories for 30,000 shuffled single-frame updates. Save at 15,000 and 30,000 updates. |
 
-Both ODE modes pin the first training midpoint. A shared vector field and per-frame codes integrate residual twists in both shutter directions from each midpoint. The renderer projects five RK4 pose nodes, subdivides the quadratic image trajectories, and integrates each Gaussian's exposure with five-point Gauss–Legendre quadrature before a single front-to-back compositing pass. The default CUDA path uses up to eight segments per Gaussian, 8×8 tiles, a 3.5-standard-deviation radius, a combined-alpha cutoff of 1/255 and a transmission threshold of 1e-5. [Compensator and trajectory geometry](romo_gs/ode.py) · [Single-pass rasterizer](romo_gs/cuda/ode_rasterize.cu)
+The historical results use `--ode-midpoint`. Both ODE modes pin the first training midpoint. A shared vector field and per-frame codes integrate residual twists in both shutter directions from each midpoint. The renderer projects five RK4 pose nodes, subdivides the quadratic image trajectories, and integrates each Gaussian's exposure with five-point Gauss–Legendre quadrature before a single front-to-back compositing pass. This historical CUDA path uses up to eight segments per Gaussian, 8×8 tiles, a 3.5-standard-deviation radius, a combined-alpha cutoff of 1/255 and a transmission threshold of 1e-5. [Compensator and trajectory geometry](romo_gs/ode.py) · [Single-pass rasterizer](romo_gs/cuda/ode_rasterize.cu)
 
 Offline training starts from zero base shutter velocity. Adaptive density control uses the larger of the camera bounding radius and the median training-landmark distance from the camera centroid for scale thresholds and the position learning rate. The midpoint translation learning rate uses the camera radius. Periodic opacity resets are disabled by default. [Offline trainer](romo_gs/offline_ode.py) · [Online MODP trainer](romo_gs/online_mapping.py) · [DepthCov insertion](romo_gs/keyframe_insertion.py) · [ORB capture preparation](romo_gs/orb_frontend.py)
 
@@ -135,14 +147,14 @@ Replay the five scenes with the **online Pure ODE** trainer.
 
 ```bash
 scripts/run_orb_romo.sh --data data/deblurnerf --seed 7 --captures "$captures" \
-  --trainer online --exposure-model ode --output outputs/replay-online-ode
+  --trainer online --exposure-model ode --ode-midpoint --output outputs/replay-online-ode
 ```
 
 Replay the same captures with the **offline SH-3 ODE** trainer.
 
 ```bash
 scripts/run_orb_romo.sh --data data/deblurnerf --seed 7 --captures "$captures" \
-  --trainer offline --exposure-model ode --iterations 30000 --sh-degree 3 \
+  --trainer offline --exposure-model ode --ode-midpoint --iterations 30000 --sh-degree 3 \
   --output outputs/replay-offline-ode
 ```
 

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="382" viewBox="0 0 1040 382" role="img" aria-labelledby="title desc">
+  <title id="title">曝光期间，深度会改变高斯的大小和遮挡顺序</title>
+  <desc id="desc">左图是相机向前移动，中心像素不变，投影半径随距离缩短而变大。右图是对称转动，两点先后位于前方。四段合成恢复了中心像素的红蓝对称性。</desc>
+  <defs>
+    <radialGradient id="g"><stop stop-color="#0f766e" stop-opacity=".88"/><stop offset=".5" stop-color="#109c8b" stop-opacity=".5"/><stop offset="1" stop-color="#0d9488" stop-opacity="0"/></radialGradient>
+    <marker id="arrow" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3.5"><path d="M0,0 L7,3.5 L0,7" fill="#8294a9"/></marker>
+    <style>
+      text{font:16px 'Noto Sans CJK SC','Microsoft YaHei',sans-serif;fill:#243952}
+      .title{font-weight:700;font-size:21px}.small{font-size:14px;fill:#455c73}
+      .number{font-family:'DejaVu Sans Mono',monospace;font-size:15px}
+      .teal{fill:#006c62;font-weight:700}.red{fill:#c73943}.blue{fill:#2157ad}
+      .axis{stroke:#8294a9;stroke-width:1.5;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1040" height="382" rx="16" fill="#f5f8fb"/>
+  <path d="M520,24V358" stroke="#d1ddea"/>
+  <text x="28" y="40" class="title">① 相机前进，投影中心可以不动</text>
+  <text x="28" y="70">相机靠近光轴上的高斯，投影半径按 1 / z 增大。</text>
+  <path d="M58,146H470" stroke="#acc1cf" stroke-dasharray="3,4"/>
+  <g fill="url(#g)">
+    <circle cx="70" cy="146" r="25.3"/><circle cx="158" cy="146" r="29.1"/>
+    <circle cx="246" cy="146" r="34.2"/><circle cx="334" cy="146" r="41.45"/><circle cx="429" cy="146" r="52.6"/>
+  </g>
+  <g fill="#fff"><circle cx="70" cy="146" r="2.5"/><circle cx="158" cy="146" r="2.5"/><circle cx="246" cy="146" r="2.5"/><circle cx="334" cy="146" r="2.5"/><circle cx="429" cy="146" r="2.5"/></g>
+  <path class="axis" d="M43,210H478"/>
+  <g text-anchor="middle" class="small">
+    <text x="70" y="235">z = 1.35</text><text x="246" y="235">1.00</text><text x="429" y="235">0.65</text>
+  </g>
+  <text x="28" y="274" class="small">距中心 3 像素处的曝光期望深度</text>
+  <text x="28" y="309">固定中点</text><text x="188" y="309" class="teal">分四段合成</text><text x="362" y="309">密集参考</text>
+  <text x="28" y="340" class="number">1.0000</text><text x="188" y="340" class="number teal">0.9304</text><text x="362" y="340" class="number">0.9262</text>
+  <text x="548" y="40" class="title">② 相机转动，前后关系可以反转</text>
+  <text x="548" y="70">两点左右对称，前半程红点更近，后半程蓝点更近。</text>
+  <g fill="#fff" stroke="#d7e0ec">
+    <rect x="579" y="98" width="105" height="112"/><rect x="684" y="98" width="105" height="112"/>
+    <rect x="789" y="98" width="105" height="112"/><rect x="894" y="98" width="105" height="112"/>
+  </g>
+  <text x="548" y="115" class="small">远</text><text x="548" y="204" class="small">近</text>
+  <path d="M579,193L999,115" stroke="#c73943" stroke-width="3.5"/>
+  <path d="M579,115L999,193" stroke="#2157ad" stroke-width="3.5"/>
+  <g fill="#c73943"><circle cx="631.5" cy="183.25" r="6"/><circle cx="736.5" cy="163.75" r="6"/></g>
+  <g fill="#2157ad"><circle cx="841.5" cy="163.75" r="6"/><circle cx="946.5" cy="183.25" r="6"/></g>
+  <path class="axis" d="M579,210H1006"/>
+  <g text-anchor="middle"><text x="631" y="235" class="red">红在前</text><text x="736" y="235" class="red">红在前</text>
+    <text x="841" y="235" class="blue">蓝在前</text><text x="946" y="235" class="blue">蓝在前</text></g>
+  <text x="548" y="274" class="small">中心像素的红、蓝通道值（上图仅示意相对顺序）</text>
+  <text x="548" y="309">固定中点</text><text x="708" y="309" class="teal">分四段合成</text><text x="882" y="309">密集参考</text>
+  <text x="548" y="340" class="number"><tspan class="red">.571</tspan> / <tspan class="blue">.245</tspan></text>
+  <text x="708" y="340" class="number"><tspan class="red">.420</tspan> / <tspan class="blue">.420</tspan></text>
+  <text x="882" y="340" class="number"><tspan class="red">.420</tspan> / <tspan class="blue">.420</tspan></text>
+</svg>
