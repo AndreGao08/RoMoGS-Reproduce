@@ -37,15 +37,15 @@ def test_sh_against_spherical_harmonics():
     cos_polar = dirs[:, 2].numpy()
     coeffs = torch.from_numpy(rng.normal(0, .25, (7, 16, 3)))
     basis = []
-    for l in range(4):
-        for m in range(-l, l+1):
+    for degree in range(4):
+        for m in range(-degree, degree+1):
             order = abs(m)
-            norm = math.sqrt((2*l+1) * math.factorial(l-order) / (4*math.pi*math.factorial(l+order)))
-            y = norm * lpmv(order, l, cos_polar) * np.exp(1j * order * azimuth)
+            norm = math.sqrt((2*degree+1) * math.factorial(degree-order) / (4*math.pi*math.factorial(degree+order)))
+            y = norm * lpmv(order, degree, cos_polar) * np.exp(1j * order * azimuth)
             basis.append(y.real if m == 0 else math.sqrt(2) * (y.imag if m < 0 else y.real))
         real = torch.from_numpy(np.stack(basis, axis=1))
         expected = ((real[..., None] * coeffs[:, :len(basis)]).sum(1) + .5).clamp_min(0)
-        torch.testing.assert_close(eval_sh(l, coeffs, dirs), expected, atol=2e-14, rtol=2e-14)
+        torch.testing.assert_close(eval_sh(degree, coeffs, dirs), expected, atol=2e-14, rtol=2e-14)
     assert torch.equal(eval_sh(0, coeffs, dirs), sh0_rgb(coeffs[:, 0]))
 
 

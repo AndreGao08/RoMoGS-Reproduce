@@ -14,6 +14,14 @@ from .online_mapping import (
     train as train_online, verify_export,
 )
 
+__all__ = [
+    "COLOR_TRANSFER", "EXPOSURE_SECONDS", "GLOBAL_STEPS", "ONLINE_DIR", "SNAPSHOT_FILES",
+    "ODEConfig", "TrainingFrames", "add_training_arguments", "configure_online", "exported_cameras",
+    "load_native_sequence", "main", "map_sequence", "mapping_config", "refine_map_and_motion",
+    "restore_vendor_hooks", "save_control", "save_motion", "save_online_snapshot", "train_online",
+    "verify_export", "write_json",
+]
+
 
 def map_sequence(*, modp=None, manifest, output, seed=7, full_lm=False,
                  hessian_prune_ratio=0., pose_lr=None, pose_rot_lr=None,
