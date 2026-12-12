@@ -90,3 +90,13 @@ def test_rejects_held_out_and_out_of_order_frames_before_caching():
     tracker(row)
     with pytest.raises(ValueError, match="order"):
         tracker(observation(1))
+
+
+def test_support_drop_after_well_tracked_view(monkeypatch):
+    tracker = Recovery()
+    attempts = []
+    monkeypatch.setattr(tracker, "propose", lambda obs, *args: attempts.append(obs.index))
+    # The median alone would accept 75 points, despite the drop from 200.
+    for i, count in enumerate([100, 100, 200, 75, 80]):
+        tracker(observation(i, count))
+    assert attempts == [3] and not tracker.recovered

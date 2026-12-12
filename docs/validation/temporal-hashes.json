@@ -1,0 +1,72 @@
+{
+  "blurcozy2room": {
+    "capture/camera.yaml": "a7b9d1d2f7887f9f8ee49320a4528588ef02cfe3cce28ebaa0be220d99335562",
+    "capture/orb_landmarks.tsv": "471888eab41e36ed5be70c8f1f2b5efe58d1b8d3898c5056a0f67876cfd74900",
+    "capture/orb_poses.tsv": "447c27197835a439ad3121a56b1ab94629a75391e16437c9f31c1433119816a0",
+    "capture/orb_poses.tsv.updates.tsv": "491229ac97ff5bffbdadbcd55b775c339c0bc07456a17fd290f2a49bc01aa081",
+    "capture/orb_poses.tsv.wall-times.tsv": "10c6b92d414cb9d99200a25de9d472dfa873706851ea74c4f3dee807b4244229",
+    "map/online-before-global/camera_motion.json": "7576541358750da69b441ff817e0b95854926faba7e81f7e268e9686c536487d",
+    "map/online-before-global/config.yaml": "eaf333dab8b52401b01769fcafd6d1e3b6916545e716d7134ead04252ea011a9",
+    "map/online-before-global/control.json": "e5275f6448b49b70b38278f9da622d15eb952fbcd490934be20215469e0f7979",
+    "map/online-before-global/point_cloud.ply": "63e751e4fafb3d90afeff3390eda869d7eebe209b6f8106a201334bc78f24057",
+    "map/online-before-global/summary.json": "0bd1467d980b88d24c1947b49ca1f32b7bf0e519e9ac32484fa543cab073524d",
+    "map/online-before-global/time_field.pt": "053da4161c4a547f2888bcc9ab06706096f5b18e0389c3cc55b2410e9618f941",
+    "map/online-before-global/tracked_info.json": "b1f4a12af0a1879e206623513e46e3558f98d53bfc16083468ce72aa7ac70d01"
+  },
+  "blurfactory": {
+    "capture/camera.yaml": "a7b9d1d2f7887f9f8ee49320a4528588ef02cfe3cce28ebaa0be220d99335562",
+    "capture/orb_landmarks.tsv": "be5e7cd57ad543149de649fbb694658701121b0dd95cf6cc454ca5a944bd5984",
+    "capture/orb_poses.tsv": "bec3ae569853d46b29703b17a8f1432a34a64d1d5b2c0f4c3f5d33b84c8d5d29",
+    "capture/orb_poses.tsv.updates.tsv": "39b554fe07fed4df1e7f5c43972a6d7aafb723ec292e1e77d2e5a60709096ba9",
+    "capture/orb_poses.tsv.wall-times.tsv": "9b8700caebf6180a27cf0ca92b20ef1a01fde1e04e6defc64eb7c3640fa6fa57",
+    "map/online-before-global/camera_motion.json": "6fd55747eef2ecf54c5e8e45b469ff2c01e89afa143d118c13c9dce5f70420df",
+    "map/online-before-global/config.yaml": "eaf333dab8b52401b01769fcafd6d1e3b6916545e716d7134ead04252ea011a9",
+    "map/online-before-global/control.json": "a67a0977bd4c9bb26e99440e619ed9e3a41543b439a03103cd4d67ec158ac40c",
+    "map/online-before-global/point_cloud.ply": "4d9ea35be465b4479439c938059d184f5dffeadd58802ed9c7622ab30905f533",
+    "map/online-before-global/summary.json": "276d523a13d434d5420cbe1fe810f49dd73250c0ca568d501793051a2c72c9c2",
+    "map/online-before-global/time_field.pt": "af52f502fa4ede5775947d3ac6a8a87dfb67c9fafa5aadebdf727ffc18ec0cb1",
+    "map/online-before-global/tracked_info.json": "12d3710f6122bd9750480e4e905a378c7d638049f064e08c645aa26061b14765"
+  },
+  "blurpool": {
+    "capture/camera.yaml": "a7b9d1d2f7887f9f8ee49320a4528588ef02cfe3cce28ebaa0be220d99335562",
+    "capture/orb_landmarks.tsv": "7a7be3bea2778892d09fce5300b82e313cce1954604c89cdb19e55eb5abbb33b",
+    "capture/orb_poses.tsv": "35cca04ff832490f75bff1ae5ea59ac4a5cfc60b2a8fcd9db218c2a0f0896d79",
+    "capture/orb_poses.tsv.updates.tsv": "fe933e998f70467fded39e2226776e2315eb18f4f9f28af17b9bfefab860a9e7",
+    "capture/orb_poses.tsv.wall-times.tsv": "23b588af576753233001029994611ea3556f728fc639a4dc6f4a6aaa31b42b21",
+    "map/online-before-global/camera_motion.json": "c42cfd9961988039652eca3c401cd0f284857c502c99bd4395e9dba1497e9e6f",
+    "map/online-before-global/config.yaml": "eaf333dab8b52401b01769fcafd6d1e3b6916545e716d7134ead04252ea011a9",
+    "map/online-before-global/control.json": "c579054d038e60a5856c47565e2fb74fb7b3c71bde7495d95e24e0571ac2c287",
+    "map/online-before-global/point_cloud.ply": "03504fab232583a7ad2ee2f2e2bc1f2d91cf74d833537dcd1d98b6194fec2040",
+    "map/online-before-global/summary.json": "763b986d254dc1f63960f5f77264160afb2a1d72ea733489573e396cd2d20e1e",
+    "map/online-before-global/time_field.pt": "190ab926902511ff8ee5490c632467af706a18405dd7b45ce3bd00985a097eaa",
+    "map/online-before-global/tracked_info.json": "18427be5dfc9271750b24db7cee6d1617de1522fabd15ffe36e14cdbc808bf19"
+  },
+  "blurtanabata": {
+    "capture/camera.yaml": "a7b9d1d2f7887f9f8ee49320a4528588ef02cfe3cce28ebaa0be220d99335562",
+    "capture/orb_landmarks.tsv": "115a5aae6a83eaa800c3696b613291a1d2e2419bd526e6b1a94a536ed0cf5c38",
+    "capture/orb_poses.tsv": "fb16b641fa56f25578b75cbe69dc74814cdae887b705c1f8861e9722b430b9e1",
+    "capture/orb_poses.tsv.updates.tsv": "d538bd5962733bacb845df7b6f3471fc633be61585cf35b4390962e20de0f982",
+    "capture/orb_poses.tsv.wall-times.tsv": "0a8dd4454abebd9206ce0c9e3427983f6338a76e9f63f007da034abc16012291",
+    "map/online-before-global/camera_motion.json": "501480461e2ab523f48ce0b5d18ab4a080e06bc6e2f7ddf7042343a6f41825d2",
+    "map/online-before-global/config.yaml": "eaf333dab8b52401b01769fcafd6d1e3b6916545e716d7134ead04252ea011a9",
+    "map/online-before-global/control.json": "a00032adffa97f50d081a59929b4821fda26fb7d33f1d90d9ea312a3eda92602",
+    "map/online-before-global/point_cloud.ply": "87249e8b09b6f45708cdbd264a4c71249afff67016865fd09d0bed91016ea82d",
+    "map/online-before-global/summary.json": "3dcff988bc2598abb64a0e5a2bbddc70aec09bbad80799b70d35bc5e3654b309",
+    "map/online-before-global/time_field.pt": "24346507287ee9130115a1b021b13006fba9d4abb5211b98e0260a60457bf2d4",
+    "map/online-before-global/tracked_info.json": "1cca8e5255de632807505e7540301ae2f9165adf5bbbae12af00ced33b6d2e9e"
+  },
+  "blurwine": {
+    "capture/camera.yaml": "a7b9d1d2f7887f9f8ee49320a4528588ef02cfe3cce28ebaa0be220d99335562",
+    "capture/orb_landmarks.tsv": "452e6f0cbf3e01a8d949464b9661aa3a061d0078ae8a40a2a60910471c3d9e0a",
+    "capture/orb_poses.tsv": "6735148d7b9d93481a423f9c2a2b0574baa05996171505abe6c49d341b3156aa",
+    "capture/orb_poses.tsv.updates.tsv": "03a0bdb3e341e28104ee5c6b4789ca13765fbe450de324654f49cedfcb95f827",
+    "capture/orb_poses.tsv.wall-times.tsv": "c4c46bacf35d60e9756cc792e4404727b5bd554229c5ac4312d05b00fc275853",
+    "map/online-before-global/camera_motion.json": "317313879c9bdcd16eb6601daa5e10e678ada7993548df89fa788f9da1cb4d92",
+    "map/online-before-global/config.yaml": "eaf333dab8b52401b01769fcafd6d1e3b6916545e716d7134ead04252ea011a9",
+    "map/online-before-global/control.json": "a4ad3d2901935baf69ad0fd164846f18a0171d2152ea8d0e408077c69ed2d953",
+    "map/online-before-global/point_cloud.ply": "6a85cfb629d5a11a1bb524d0e8c853d89f63b6649ac9d90a6aef95305392b22c",
+    "map/online-before-global/summary.json": "03ae99d047dddafc22820968651292c27de9034a035c5e994420d29fc8265760",
+    "map/online-before-global/time_field.pt": "dd8f68bd3411c81ab34f075ea1ab336d9c1a2beae239b49647d9c9a3a29b7cc1",
+    "map/online-before-global/tracked_info.json": "ef2fac6d91ea394b0584f225252cabd15fb870050b5194d1209897f88c17543e"
+  }
+}

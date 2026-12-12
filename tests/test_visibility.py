@@ -91,6 +91,8 @@ def test_covariation_without_order_change():
     assert error["fixed_order_only"] == 0
     assert error["mean_alpha_fixed_order"] > .01
     assert 0 < error["four_intervals"] < error["dual_transmission"] < error["single_transmission"]
+    assert error["temporal"] < error["dual_transmission"]
+    assert error["shared_four"] == error["four_intervals"]
 
 
 def test_axial_edge_changes_visibility_without_a_depth_swap():
@@ -125,6 +127,7 @@ def test_grid_compositor_agrees_with_dense_ellipses(scene):
         assert max(result.values()) < 1e-12
     if scene == "covarying":
         assert 0 < result["dual_vs_four"] < result["single_vs_four"]
+        assert result["temporal_vs_four"] < result["dual_vs_four"]
         assert result["shared_vs_four"] == 0
         assert result["order"] == 0
         assert result["temporal_alpha"] > result["two_halves"] > 0

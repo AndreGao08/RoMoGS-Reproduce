@@ -3,8 +3,8 @@
 Static isotropic 3D Gaussians, linear RGB (red and cyan), black background,
 uniform exposure, no raster cutoffs. The idealized midpoint method gets the
 exact moving centers, freezes covariance and depth, then composites mean
-alphas once. Dual transmission splits a single online ellipse into early
-and late alphas with a shared depth order. All errors are synthetic.
+alphas once. Compare this with the old early/late split, a shared moving
+ellipse and four independent shapes. All errors are synthetic.
 """
 import argparse
 import json
@@ -18,7 +18,7 @@ if __name__ == "__main__" and not __package__:
 
 from romo_gs.geometry import opacity_compensation
 from romo_gs.shutter import shutter_moments
-from romo_gs.time_shutter import exposure_moments, temporal_slope
+from romo_gs.time_shutter import exposure_moments, temporal_moments, temporal_slope
 
 
 # (world x, z, standard deviation) in metres, followed by total camera
@@ -87,10 +87,13 @@ def diagnose(scene, samples=4096):
         "mean_alpha_fixed_order": compose(exact.mean(1, keepdim=True), mid_z),
     }
     for name, moments in (("single_transmission", exposure_moments(*nodes)),
+                          ("temporal", temporal_moments(*nodes)),
                           ("four_intervals", shutter_moments(*nodes, True))):
         xy, depth, _, conic, gain = moments
         a = alpha(row, xy[..., 0], conic[..., 0], gain)
         images[name] = compose(a.reshape(len(a), -1, len(row)), depth.reshape(len(a), -1))
+        if name == "four_intervals":
+            images["shared_four"] = compose(a, depth.mean(1, keepdim=True))
         if name == "single_transmission":
             halves = dual_alpha(row, nodes[0], nodes[1], xy, conic, a)
             images["dual_transmission"] = compose(halves, depth[:, None])

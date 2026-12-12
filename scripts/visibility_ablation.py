@@ -1,7 +1,7 @@
 """Separate changes in depth order, footprint and transmission on frozen maps.
 
 A CPU diagnostic on a regular pixel grid. Use the same four sub-exposure
-ellipses in the compositing controls. Also compare both single-ellipse
+ellipses in the compositing controls. Also compare the single-ellipse
 approximations to the four-interval output. No training, RGB target or GT camera.
 """
 import argparse
@@ -19,7 +19,7 @@ from romo_gs.mapping_io import ONLINE_DIR, load_native_sequence, write_json
 from romo_gs.metrics import average
 from romo_gs.protocol import SCENES
 from romo_gs.shutter import shutter_moments
-from romo_gs.time_shutter import TimeShutter, exposure_moments, temporal_slope
+from romo_gs.time_shutter import TimeShutter, exposure_moments, temporal_moments, temporal_slope
 from scripts.validate_shutter import time_poses
 
 
@@ -94,7 +94,12 @@ def compare(nodes, opacity, colors, width, height, stride):
     q = (offset * slope).sum(1, keepdims=True).clip(-1., 1.)
     d = np.minimum(a, .999-a) * q
     dual = composite(px, ids, np.concatenate((a-d, a+d), 1), common_z, colors, count)
-    return dict(order=float(np.abs(dynamic - fixed).mean()),
+    precise = tuple(v.double() if v.is_floating_point() else v for v in nodes)
+    moving = temporal_moments(*precise)
+    px, ids, a = sparse_alpha(moving, opacity, size, stride)
+    temporal = composite(px, ids, a, depth.numpy()[ids, None], colors, count)
+    return dict(temporal_vs_four=float(np.abs(temporal - dynamic).mean()),
+                order=float(np.abs(dynamic - fixed).mean()),
                 footprint=float(np.abs(fixed - fixed_cov).mean()),
                 two_halves=float(np.abs(fixed - halves).mean()),
                 single_vs_four=float(np.abs(single - dynamic).mean()),

@@ -20,6 +20,7 @@ UPDATES = "orb_poses.tsv.updates.tsv"
 # Keep the asynchronous local mapper from receiving a burst at startup or
 # immediately after held-out frames. Sensor timestamps still advance at 30 Hz.
 MIN_WALL_INTERVAL_MS = 72
+SCALE_FACTOR = 1.23
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def replay(raw, images):
 def live(raw, images, k, size, tracker, vocabulary, bootstrap, *, features=FEATURES):
     raw.mkdir(parents=True)
     config, schedule = raw / "camera.yaml", raw / "frames.tsv"
-    config.write_text(orb_config(k, size, features=features))
+    config.write_text(orb_config(k, size, features=features, scale_factor=SCALE_FACTOR))
     schedule.write_text("".join(f"{i}\t{i / FPS:.9f}\t{p}\n" for i, p in enumerate(images)))
     poses, points = raw / "orb_poses.tsv", raw / "orb_landmarks.tsv"
     cmd = [tracker, vocabulary, config, schedule, poses, points, "--stream",

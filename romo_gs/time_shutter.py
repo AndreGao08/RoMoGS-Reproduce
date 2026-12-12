@@ -3,7 +3,7 @@ import torch
 from torch import nn
 
 from .mapping_io import write_json
-from .ode import ODEConfig, integrate_rates, make_time_field
+from .ode import ODEConfig, make_time_field
 
 
 class TimeShutter(nn.Module):
@@ -17,8 +17,22 @@ class TimeShutter(nn.Module):
         self.field = make_time_field(ODEConfig())
         self.register_buffer("times", torch.linspace(0, 1, 9)[:, None], persistent=False)
 
+        # Four Simpson integrals anchored at exposure midpoint, evaluated as
+        # one fixed matrix product for all six components of the twist.
+        weights = torch.zeros(4, 9)
+        for i in range(4):
+            weights[i, 2*i:2*i+3] = torch.tensor([1., 4., 1.]) / 24
+        a, b, c, d = weights
+        integral = torch.stack((-(a+b), -b, torch.zeros_like(b), c, c+d))
+        self.register_buffer("integral", integral, persistent=False)
+
+    def residual(self, code):
+        time = self.times.expand(*code.shape[:-1], 9, 1)
+        inputs = torch.cat((time, code.unsqueeze(-2).expand(*code.shape[:-1], 9, -1)), -1)
+        return self.integral @ self.field(inputs)
+
     def forward(self, code):
-        return (self.times[::2] - .5) * code[..., None, :6] + integrate_rates(self.field, code, self.times)
+        return (self.times[::2] - .5) * code[..., None, :6] + self.residual(code)
 
     def save(self, dest):
         torch.save(self.state_dict(), dest / "time_field.pt")
@@ -34,7 +48,7 @@ class TimeShutter(nn.Module):
         """Export a linear prior and residual nodes separately, so replay applies each once."""
         self.save(dest)
         code = torch.stack(list(codes.values()))
-        residual = integrate_rates(self.field, code, self.times)
+        residual = self.residual(code)
         rows = []
         for i, c, nodes in zip(codes, code, residual, strict=True):
             exposure = exposures[i]
@@ -75,6 +89,25 @@ def exposure_moments(pixels, valid, z, cov):
     xx, xy0, yy = base.unbind(-1)
     gain = opacity_compensation(base) * ((xx*yy-xy0*xy0).clamp_min(1e-8) / det).sqrt()
     return xy, depth, spread, conic, gain * (n[:, 0] / 4)
+
+
+def temporal_moments(p, valid, z, cov):
+    """Expand the online record at the four sample times for the CPU diagnostic."""
+    center, depth, spread, _, gain = exposure_moments(p, valid, z, cov)
+    velocity = .625*(p[:, 4]-p[:, 0]) + .75*(p[:, 3]-p[:, 1])
+    velocity = torch.where(valid.all(1, keepdim=True), velocity, 0.)
+    times = center.new_tensor([-3, -1, 1, 3]) / 8
+    centers = center[:, None] + velocity[:, None]*times[:, None]
+    u, v = velocity.T
+    # The CUDA kernel accumulates residual moments directly. Evaluate
+    # the equivalent subtraction in double precision in this diagnostic.
+    shape = spread - (5/64) * torch.stack((u*u, u*v, v*v), 1)
+    x, b, y = shape.T
+    det = (x*y-b*b).clamp_min(1e-8)
+    conic = torch.stack((y, -b, x), 1) / det[:, None]
+    xx, xy, yy = spread.T
+    gain = gain * ((xx*yy-xy*xy).clamp_min(1e-8) / det).sqrt()
+    return centers, depth[:, None].expand(-1, 4), shape[:, None], conic[:, None], gain[:, None]
 
 
 def temporal_slope(pixels, valid, conic):

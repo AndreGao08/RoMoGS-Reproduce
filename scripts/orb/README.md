@@ -2,7 +2,7 @@
 
 The tracker reads `images_1/000.png` through `033.png` once, in order, with 30 Hz timestamps. All 34 images enter tracking. Only covered blurred training frames supply landmark pixels and colors to the mapper.
 
-For the direct path use `scripts/run_orb_romo.sh --stream --output outputs/live`. A request from the mapper lets the tracker start the next input. This bounds overlap to one subsequent tracking call. Each packet contains the following data, flushed before that next call.
+For the direct path use `scripts/run_orb_romo.sh --stream --output outputs/live`. The live stream uses 4,000 features and a 1.23 pyramid scale factor. The separate capture command keeps its original 1.2 scale factor. A request from the mapper lets the tracker start the next input. This bounds overlap to one subsequent tracking call. Each packet contains the following data, flushed before that next call.
 
 | File | Per-visit data |
 |---|---|

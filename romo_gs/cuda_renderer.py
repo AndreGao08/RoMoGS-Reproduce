@@ -64,12 +64,39 @@ class _Composite(torch.autograd.Function):
         return value, None, None, None, None, None, None, None, None
 
 
-class _Visibility(torch.autograd.Function):
-    """One sorted traversal for either a compressed ellipse or four intervals."""
+class _TemporalProjection(torch.autograd.Function):
+    """Fit projected velocity and subtract the variance explained by the four centers."""
+
     @staticmethod
-    def forward(ctx, packed, ids, offsets, height, width):
-        ctx.intervals = packed.shape[1] == 27  # four (xy, conic, peak) records and shared RGB
-        op = extension().intervals_forward if ctx.intervals else extension().visibility_forward
+    def forward(ctx, pixels, valid, depth, cov, logits, rgb):
+        inputs = pixels, valid, depth, cov, logits, rgb
+        rows, xy, speed, z, bound, shape, base = extension().pack_forward(*inputs)
+        ctx.save_for_backward(*inputs, rows, xy, shape, base)
+        ctx.mark_non_differentiable(xy, speed, z, bound)
+        ctx.set_materialize_grads(False)
+        return rows, xy, speed, z, bound
+
+    @staticmethod
+    def backward(ctx, grad, *unused):
+        dp, dz, dc, dl, dr = extension().pack_backward(*ctx.saved_tensors, grad.contiguous())
+        return dp, None, dz, dc, dl, dr
+
+
+def pack_temporal(nodes, opacities, rgb):
+    return _TemporalProjection.apply(*nodes, opacities, rgb)
+
+
+class _Visibility(torch.autograd.Function):
+    """One sorted traversal with a shared shape, full intervals, or a legacy split."""
+    @staticmethod
+    def forward(ctx, packed, ids, offsets, height, width, temporal=False):
+        cuda = extension()
+        if temporal:
+            op, ctx.adjoint = cuda.taps_forward, cuda.taps_backward
+        elif packed.shape[1] == 27:  # four (xy, conic, peak) records and shared RGB
+            op, ctx.adjoint = cuda.intervals_forward, cuda.intervals_backward
+        else:
+            op, ctx.adjoint = cuda.visibility_forward, cuda.visibility_backward
         state, last = op(packed, ids, offsets, height, width)
         ctx.save_for_backward(packed, ids, offsets, state, last)
         ctx.size = height, width
@@ -77,17 +104,23 @@ class _Visibility(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, gradient):
-        op = extension().intervals_backward if ctx.intervals else extension().visibility_backward
-        grad = op(*ctx.saved_tensors, gradient.contiguous(), *ctx.size)
-        return grad, None, None, None, None
+        grad = ctx.adjoint(*ctx.saved_tensors, gradient.contiguous(), *ctx.size)
+        return grad, None, None, None, None, None
 
 
-def render_ellipses(packed, xy, z, bound, edges, height, width, *, details=False):
+def render_temporal(packed, xy, speed, z, bound, edges, height, width, *, details=False):
+    # swept_tiles uses centers at 0 and ±exposure/2 plus a pad of exposure/4
+    # per axis. At 1/2 these bounds enclose all samples at ±1/8 and ±3/8.
+    return render_ellipses(packed, xy, z, bound, edges, height, width, details=details, speed=speed)
+
+
+def render_ellipses(packed, xy, z, bound, edges, height, width, *, details=False, speed=None):
     """One tile list per frame. Return coverage and active IDs when fitting density."""
-    # The tile kernel ignores the speed input at zero exposure.
-    keys, ids = extension().swept_tiles(xy, xy, z, bound, 0., height, width, 8, 3.5)
+    temporal = speed is not None
+    keys, ids = extension().swept_tiles(xy, speed if temporal else xy, z, bound, .5 if temporal else 0.,
+                                        height, width, 8, 3.5)
     offsets = torch.searchsorted(keys, edges, out_int32=True)
-    state = _Visibility.apply(packed, ids, offsets, height, width)
+    state = _Visibility.apply(packed, ids, offsets, height, width, temporal)
     if details:
         visible = torch.zeros_like(z, dtype=torch.bool)
         visible[ids] = True

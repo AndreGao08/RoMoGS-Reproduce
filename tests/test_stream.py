@@ -19,11 +19,14 @@ from romo_gs.stream_mapping import (DEPTH_RATIO, INITIAL_SWEEP_PX, OnlineMap, in
 
 def test_live_feature_budget_only_changes_feature_count():
     from romo_gs.orb_frontend import orb_config
+    from romo_gs.orb_stream import SCALE_FACTOR
 
     k, size = [400., 400., 150., 100.], (200, 300)
     default = orb_config(k, size)
     extra = orb_config(k, size, features=4400)
     assert "ORBextractor.nFeatures: 4000" in default
+    live = orb_config(k, size, scale_factor=SCALE_FACTOR)
+    assert live == default.replace("scaleFactor: 1.2", "scaleFactor: 1.23")
     assert extra == default.replace("nFeatures: 4000", "nFeatures: 4400")
 
 
@@ -81,16 +84,17 @@ def test_offline_scales_end_at_native_resolution():
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA image loss required")
-@pytest.mark.parametrize("reduction", [1, 2, 4, 8])
-def test_shared_training_loss_matches_pooled_rgb_and_gradient(reduction):
+@pytest.mark.parametrize("reduction, weight", [(1, .45), (1, .2), (2, .2), (4, .2), (8, .2)])
+def test_shared_training_loss_matches_pooled_rgb_and_gradient(reduction, weight):
     from romo_gs.losses import fused_photometric
 
     fused_ssim = pytest.importorskip("fused_ssim").fused_ssim
     image = torch.rand(1, 3, 97, 131, device="cuda", requires_grad=True)
     target = torch.rand_like(image)
-    actual = fused_photometric(image, target, reduction)
+    options = {} if weight == .2 else {"ssim_weight": weight}
+    actual = fused_photometric(image, target, reduction, **options)
     pooled = [torch.nn.functional.avg_pool2d(x, reduction, ceil_mode=True) for x in (image, target)]
-    expected = .8 * (pooled[0] - pooled[1]).abs().mean() + .2 * (1 - fused_ssim(*pooled))
+    expected = (1-weight) * (pooled[0] - pooled[1]).abs().mean() + weight * (1 - fused_ssim(*pooled))
     torch.testing.assert_close(actual, expected)
     grad = torch.autograd.grad(actual, image)[0]
     torch.testing.assert_close(grad, torch.autograd.grad(expected, image)[0])
@@ -313,12 +317,13 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
     warmup()
     calls = []
     # Count the actual tile builds and rasterizer launches, including seed prediction.
-    for name in ("swept_tiles", "visibility_forward", "intervals_forward", "shutter_forward", "forward"):
+    for name in ("swept_tiles", "taps_forward", "visibility_forward", "intervals_forward",
+                 "shutter_forward", "forward"):
         def count(*args, op=getattr(extension(), name), label=name):
             calls.append(label)
             return op(*args)
         monkeypatch.setattr(extension(), name, count)
-    single_pass = ["swept_tiles", "visibility_forward"]
+    single_pass = ["swept_tiles", "taps_forward"]
     stream = sample_capture(tmp_path)
     (stream.raw / UPDATES).write_text("3 3 1 .5 .2 0 0 0 0 1\n")
     model = OnlineMap(7, 3, stream.size)
@@ -340,7 +345,8 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
     initial = hashes()
     control = json.loads((source / "control.json").read_text())
     assert control["sweep_init"] == "image_structure_tensor"
-    assert control["shutter_intervals"] == 1 and control["transmissions"] == 2
+    assert control["shutter_intervals"] == control["transmissions"] == 4
+    assert control["shared_depth_order"] and control["online_approximation"] == "regressed_motion_shared_ellipse"
     assert control["initial_sweep_px"] == INITIAL_SWEEP_PX
     raw = load_splats(source, "cpu")
     assert len(raw["means"]) == 3*32*32
@@ -537,3 +543,51 @@ def test_online_adam_matches_torch(betas, eps, rates):
         torch.testing.assert_close(x, ref, atol=3e-6, rtol=2e-6)
         torch.testing.assert_close(online.first[i], reference.state[ref]["exp_avg"], atol=1e-7, rtol=2e-6)
         torch.testing.assert_close(online.second[i], reference.state[ref]["exp_avg_sq"], atol=1e-8, rtol=2e-6)
+
+
+def test_seed_depth_uses_inverse_depth_and_revised_training_points(tmp_path):
+    from dataclasses import replace
+    from romo_gs.stream_mapping import sparse_depth, with_previous_landmarks
+
+    stream = sample_capture(tmp_path)
+    packets = replay(stream.raw, stream.images)
+    stream.append(*next(packets), "cpu")
+    previous = stream.append(*next(packets), "cpu")
+    current = stream.append(*next(packets), "cpu")
+    # Coincident rays at depths 1 and 3, same color. A third point behind
+    # the current camera must not enter the neighborhood.
+    points = previous.landmarks.repeat(2, 1)
+    points[:, 2] = torch.tensor([3., -1.])
+    points[:, 3:] = current.landmarks[:, 3:]
+    previous = replace(previous, landmarks=points)
+    base = torch.cat((torch.eye(3), current.camera.center[:, None]), 1)
+    merged = with_previous_landmarks(current, previous, base)
+    assert len(merged.landmarks) == 2 and len(current.landmarks) == 1
+    depth = sparse_depth(merged, torch.tensor([[16., 16.]]), current.landmarks[:, 3:6])
+    torch.testing.assert_close(depth, torch.tensor([1.5]))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graph required")
+def test_projection_growth_preserves_map_and_optimizer(tmp_path, monkeypatch):
+    from romo_gs import stream_mapping as mapping
+    pytest.importorskip("fused_ssim")
+    monkeypatch.setattr(mapping, "INITIAL_POINTS", 1024)
+    monkeypatch.setattr(mapping, "POINTS_PER_FRAME", 256)
+    stream = sample_capture(tmp_path, tracked=(*range(1, 8), 9))
+    mapper = OnlineMap(7, 2, stream.size)
+    for packet in replay(stream.raw, stream.images):
+        obs = stream.append(*packet, "cuda")
+        if obs is None:
+            continue
+        if obs.index == 7:
+            first = mapper.optimizer.first[0]
+            initial = mapper.optimizer.params[0]
+            assert first.count_nonzero()
+        mapper.update(obs)
+    assert mapper.optimizer.steps == 16
+    assert mapper.count == 1024 + 7*256
+    assert len(mapper.optimizer.params[0]) > len(initial)
+    assert initial.data_ptr() == mapper.optimizer.params[0].data_ptr() == mapper.splats["rays"].data_ptr()
+    assert first.data_ptr() == mapper.optimizer.first[0].data_ptr()
+    assert mapper.optimizer.first[0][:mapper.count].isfinite().all()
+    assert not mapper.optimizer.first[0][mapper.count:].count_nonzero()

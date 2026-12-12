@@ -74,7 +74,9 @@ class Recovery:
         # After a successful rescue, wait for normal feature support before
         # trusting the frontend again. Every correction still requires consensus.
         recovering = self.recovered and next(reversed(self.frames)) == self.recovered[-1]
-        if len(obs.landmarks) < (cutoff if recovering else .5 * cutoff):
+        # Also catch a sudden drop from the previous support level.
+        threshold = cutoff if recovering or not cutoff else .5 * max(cutoff, counts[-1])
+        if len(obs.landmarks) < threshold:
             proposal = self.propose(obs, bases, cutoff)
             if proposal is not None:
                 result = _rebase(obs, *proposal)

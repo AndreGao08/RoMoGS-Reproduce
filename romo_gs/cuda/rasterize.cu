@@ -555,6 +555,115 @@ __global__ void sampled_diagonal_kernel(const float* splats, const float* projec
         }
     }
 }
+
+// The four online taps share a conic and peak. Slots 5:7 hold the regressed
+// displacement over one shutter, relative to the exposure centroid in 0:2.
+struct Tap {
+    float time, u, v, kernel, raw;
+};
+
+__device__ __forceinline__ Tap sample_tap(const float* s, float dx, float dy, int k) {
+    const float time = (k + .5f)*.25f - .5f;
+    const float u = fmaf(time, s[5], dx), v = fmaf(time, s[6], dy);
+    const float q = fmaf(u, fmaf(s[2], u, 2.f*s[3]*v), s[4]*v*v);
+    const float kernel = __expf(-.5f*q);
+    return {time, u, v, kernel, q >= 0 ? s[7]*kernel : 0.f};
+}
+
+__global__ void taps_forward_kernel(const float* packed, const int* ids, const int* offsets,
+                                    float* state, int* last, int h, int w) {
+    int x, y;
+    const int p = pixel_index<false>(w, h, (w + 7) / 8, shutter_tile, x, y);
+    if (p < 0) return;
+    float t[4] = {1, 1, 1, 1}, rgb[3] = {};
+    int end[4] = {-1, -1, -1, -1};
+    const int start = offsets[blockIdx.x], count = offsets[blockIdx.x + 1] - start;
+    for (int j = 0; j < count; ++j) {
+        const float* s = packed + channels * ids[start+j];
+        const float dx = s[0]-x, dy = s[1]-y;
+        float weight = 0;
+        bool live = false;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const float raw = sample_tap(s, dx, dy, k).raw;
+            const float a = raw >= cutoff && t[k] >= min_transmission ? fminf(raw, max_alpha) : 0.f;
+            weight = fmaf(t[k], a, weight);
+            t[k] *= 1.f-a;
+            if (a > 0) end[k] = j;
+            live |= t[k] >= min_transmission;
+        }
+        #pragma unroll
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = fmaf(weight, s[8+c], rgb[c]);
+        if (!live) break;
+    }
+    #pragma unroll
+    for (int c = 0; c < 3; ++c)
+        state[7*p+c] = .25f*rgb[c];
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        state[7*p+3+k] = t[k];
+        last[4*p+k] = end[k];
+    }
+}
+
+__global__ void taps_backward_kernel(const float* packed, const int* ids, const int* offsets,
+                                     const float* state, const int* last, const float* grad,
+                                     float* out, int h, int w) {
+    int x, y;
+    const int local = pixel_index<false>(w, h, (w + 7) / 8, shutter_tile, x, y);
+    const int p = max(0, local), lane = threadIdx.x & 31;
+    const float* g = grad + 7*p;
+    float t[4], suffix[4];
+    int end[4], top = -1;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        t[k] = state[7*p+3+k];
+        suffix[k] = g[3+k];
+        end[k] = local < 0 ? -1 : last[4*p+k];
+        top = max(top, end[k]);
+    }
+    #pragma unroll
+    for (int bit = 16; bit; bit >>= 1)
+        top = max(top, __shfl_xor_sync(0xffffffff, top, bit));
+    const int start = offsets[blockIdx.x];
+    for (int j = top; j >= 0; --j) {
+        const int index = channels * ids[start+j];
+        const float* s = packed + index;
+        const float value = .25f*(g[0]*s[8] + g[1]*s[9] + g[2]*s[10]);
+        const float dx = s[0]-x, dy = s[1]-y;
+        float weight = 0, d[8] = {};
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            const Tap f = sample_tap(s, dx, dy, k);
+            if (j > end[k] || f.raw < cutoff) continue;
+            const float a = fminf(f.raw, max_alpha);
+            t[k] = __fdividef(t[k], 1.f-a);
+            weight = fmaf(t[k], a, weight);
+            const float delta = value-suffix[k];
+            suffix[k] = fmaf(a, delta, suffix[k]);
+            const float dpeak = f.raw <= max_alpha ? t[k]*delta*f.kernel : 0.f;
+            const float dm = -dpeak*s[7];
+            const float du = dm*fmaf(s[2], f.u, s[3]*f.v), dv = dm*fmaf(s[4], f.v, s[3]*f.u);
+            d[0] += du;
+            d[1] += dv;
+            d[2] += .5f*dm*f.u*f.u;
+            d[3] += dm*f.u*f.v;
+            d[4] += .5f*dm*f.v*f.v;
+            d[5] += f.time*du;
+            d[6] += f.time*dv;
+            d[7] += dpeak;
+        }
+        if (!__any_sync(0xffffffff, weight > 0)) continue;
+        // Sum the four contributions locally before the two warp reductions.
+        const float sum = warp_channels(d, lane);
+        if (lane < 8 && sum != 0) atomicAdd(out + index + lane, sum);
+        float color[4] = {weight*g[0]*.25f, weight*g[1]*.25f, weight*g[2]*.25f, 0};
+        const float dc = warp_channels(color, lane);
+        if (lane < 3 && dc != 0) atomicAdd(out + index + 8 + lane, dc);
+    }
+}
+
 // Four independent footprints and one shared color per depth-sorted entry.
 constexpr int interval_channels = 4 * 6 + 3;
 
@@ -677,33 +786,57 @@ int shutter_layers(const at::Tensor& packed, const at::Tensor& ids, const at::Te
                 "Expected one or more complete 8x8 tile grids");
     return blocks / tiles;
 }
-} // namespace
 
-std::vector<at::Tensor> intervals_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, int h, int w) {
-    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, interval_channels) == 1 && h*w <= INT_MAX/7);
+// Both four-interval renderers return RGB, four transmissions and four stopping indices.
+template <int stride>
+std::vector<at::Tensor> four_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, int h, int w) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, stride) == 1 && h*w <= INT_MAX/7);
     const c10::cuda::CUDAGuard guard(packed.device());
     auto state = at::empty({h, w, 7}, packed.options()), last = at::empty({h, w, 4}, offsets.options());
-    interval_forward_kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
+    const auto kernel = stride == channels ? taps_forward_kernel : interval_forward_kernel;
+    kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
         packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(),
         state.data_ptr<float>(), last.data_ptr<int>(), h, w);
     C10_CUDA_KERNEL_LAUNCH_CHECK();
     return {state, last};
 }
 
-at::Tensor intervals_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
-                              at::Tensor last, at::Tensor grad, int h, int w) {
-    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, interval_channels) == 1 && h*w <= INT_MAX/7);
+template <int stride>
+at::Tensor four_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
+                         at::Tensor last, at::Tensor grad, int h, int w) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, stride) == 1 && h*w <= INT_MAX/7);
     for (const auto& t : {state, last, grad})
         TORCH_CHECK(t.device() == packed.device() && t.is_contiguous());
     TORCH_CHECK(state.sizes() == at::IntArrayRef({h, w, 7}) && grad.sizes() == state.sizes() &&
                 last.sizes() == at::IntArrayRef({h, w, 4}));
     const c10::cuda::CUDAGuard guard(packed.device());
     auto out = at::zeros_like(packed);
-    interval_backward_kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
+    const auto kernel = stride == channels ? taps_backward_kernel : interval_backward_kernel;
+    kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
         packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(), state.data_ptr<float>(),
         last.data_ptr<int>(), grad.data_ptr<float>(), out.data_ptr<float>(), h, w);
     C10_CUDA_KERNEL_LAUNCH_CHECK();
     return out;
+}
+
+} // namespace
+
+std::vector<at::Tensor> taps_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, int h, int w) {
+    return four_forward<channels>(packed, ids, offsets, h, w);
+}
+
+at::Tensor taps_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
+                         at::Tensor last, at::Tensor grad, int h, int w) {
+    return four_backward<channels>(packed, ids, offsets, state, last, grad, h, w);
+}
+
+std::vector<at::Tensor> intervals_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, int h, int w) {
+    return four_forward<interval_channels>(packed, ids, offsets, h, w);
+}
+
+at::Tensor intervals_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
+                              at::Tensor last, at::Tensor grad, int h, int w) {
+    return four_backward<interval_channels>(packed, ids, offsets, state, last, grad, h, w);
 }
 
 std::vector<at::Tensor> visibility_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,

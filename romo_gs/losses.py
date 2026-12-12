@@ -50,14 +50,14 @@ def photometric(prediction, target):
     return 0.8 * (prediction - target).abs().mean() + 0.2 * (1 - ssim_map(prediction, target).mean())
 
 
-def fused_photometric(prediction, target, reduction=1):
+def fused_photometric(prediction, target, reduction=1, *, ssim_weight=.2):
     """Shared NCHW training loss, optionally comparing coarser image structure."""
     from fused_ssim import fused_ssim
 
     if reduction > 1:
         prediction = F.avg_pool2d(prediction, reduction, ceil_mode=True)
         target = F.avg_pool2d(target, reduction, ceil_mode=True)
-    return .8 * (prediction - target).abs().mean() + .2 * (1 - fused_ssim(prediction, target))
+    return (1 - ssim_weight) * (prediction - target).abs().mean() + ssim_weight * (1 - fused_ssim(prediction, target))
 
 
 def image_metrics(prediction, target):

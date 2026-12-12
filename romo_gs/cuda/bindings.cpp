@@ -47,6 +47,10 @@ using Tensors = std::vector<Tensor>;
 Tensors moments_forward(Tensor, Tensor, Tensor, Tensor);
 Tensors moments_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
                          Optional, Optional, Optional, Optional, Optional);
+Tensors pack_forward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor);
+Tensors pack_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor);
+Tensors taps_forward(Tensor, Tensor, Tensor, int, int);
+Tensor taps_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
 Tensors shutter_forward(Tensor, Tensor, Tensor, int, int, bool);
 Tensor shutter_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
 Tensors visibility_forward(Tensor, Tensor, Tensor, int, int);
@@ -60,6 +64,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("online_adam", &online_adam);
     module.def("moments_forward", &moments_forward);
     module.def("moments_backward", &moments_backward);
+    module.def("pack_forward", &pack_forward);
+    module.def("pack_backward", &pack_backward);
+    module.def("taps_forward", &taps_forward);
+    module.def("taps_backward", &taps_backward);
     module.def("shutter_forward", &shutter_forward);
     module.def("shutter_backward", &shutter_backward);
     module.def("visibility_forward", &visibility_forward);

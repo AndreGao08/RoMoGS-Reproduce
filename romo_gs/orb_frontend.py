@@ -18,7 +18,7 @@ FAST_THRESHOLD = 12
 MIN_FAST = 5
 
 
-def orb_config(intrinsics, size, *, fps=None, features=FEATURES):
+def orb_config(intrinsics, size, *, fps=None, features=FEATURES, scale_factor=1.2):
     fx, fy, cx, cy = intrinsics
     height, width = size
     return f"""%YAML:1.0
@@ -38,7 +38,7 @@ Camera.fps: {int(FPS if fps is None else fps)}
 Camera.RGB: 0
 
 ORBextractor.nFeatures: {features}
-ORBextractor.scaleFactor: 1.2
+ORBextractor.scaleFactor: {scale_factor}
 ORBextractor.nLevels: 8
 ORBextractor.iniThFAST: {FAST_THRESHOLD}
 ORBextractor.minThFAST: {MIN_FAST}

@@ -145,15 +145,25 @@ def markdown(data, results_filename="results.json"):
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
     if direct:
-        if all(s.get("online_controls", {}).get("exposure_model") == "time_shutter"
-               for s in scenes.values()):
+        online = [s.get("online_controls", {}) for s in scenes.values()]
+        if all(c.get("exposure_model") == "time_shutter" for c in online):
             lines.extend(["", "The shared network evaluated nine shutter times in one batch using a frame code. "
-                          "Simpson integration produced five poses around the midpoint. Online mapping combined "
-                          "the changing projected centers, depths and covariances into one ellipse and one "
-                          "depth key per Gaussian. The single sort cannot represent order changes."])
-            if all(s["online_controls"].get("transmissions") == 2 for s in scenes.values()):
-                lines.append("One traversal maintained early and late transmittance. The two alpha values "
-                             "share a footprint and their mean equals its opacity at each pixel.")
+                          "Simpson integration produced five poses around the midpoint. Online mapping used "
+                          "one depth order for the exposure, so it could not represent changes in that order."])
+            if all(c.get("online_approximation") == "regressed_motion_shared_ellipse" for c in online):
+                lines.append("Online mapping fitted a linear velocity to each Gaussian's five projected centers. "
+                             "Four samples along that line shared an ellipse whose shape accounted for depth "
+                             "variation and residual motion. One traversal tracked four transmittances and "
+                             "averaged the composited colors.")
+            elif all(c.get("shared_depth_order") and not c.get("online_approximation") for c in online):
+                lines.append("Online mapping used four interval ellipses per Gaussian and tracked four "
+                             "transmittances in one traversal.")
+            elif all(c.get("shutter_intervals") == 1 for c in online):
+                lines.append("Online mapping combined the projected centers, depths and covariances "
+                             "into one ellipse per Gaussian.")
+                if all(c.get("transmissions") == 2 for c in online):
+                    lines.append("One traversal maintained early and late transmittance. The two alpha values "
+                                 "shared a footprint and their mean equaled its opacity at each pixel.")
         else:
             lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
         if all(s.get("online_controls", {}).get("sweep_init") == "image_structure_tensor"
@@ -185,8 +195,9 @@ def markdown(data, results_filename="results.json"):
             elif models == {"time_shutter"}:
                 lines.append("BA continued the saved field and frame codes.")
                 if all(s["training_controls"].get("shared_depth_order") for s in scenes.values()):
-                    lines.append("BA kept four interval ellipses per Gaussian and accumulated four "
-                                 "transmittances in one traversal of the same sorted list.")
+                    lines.append("BA computed a separate ellipse for each of four exposure intervals. "
+                                 "One traversal of a shared depth order tracked four transmittances and "
+                                 "averaged the composited colors.")
                 elif all(s["training_controls"].get("transmissions") == 2 for s in scenes.values()):
                     lines.append("Each BA update used the same single traversal with two transmittances.")
                 elif all(s["training_controls"].get("shutter_intervals") == 4 for s in scenes.values()):

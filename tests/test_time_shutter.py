@@ -59,3 +59,45 @@ def test_graph_restores_exposure_and_field_gradients_after_a_sharp_frame():
     second[8, 13, 0].backward()
     for grad in (code.grad, shutter.field[-1].weight.grad):
         assert torch.isfinite(grad).all() and grad.norm() > 0
+
+
+def test_integral_matrix_matches_simpson_values_and_adjoint():
+    from romo_gs.ode import integrate_rates
+
+    torch.manual_seed(71)
+    shutter = TimeShutter()
+    with torch.no_grad():
+        shutter.field[-1].weight.normal_()
+    for size in [(16,), (3, 16)]:
+        code = torch.randn(*size, requires_grad=True)
+        expected = integrate_rates(shutter.field, code, shutter.times)
+        actual = shutter.residual(code)
+        torch.testing.assert_close(actual, expected)
+        assert not actual[..., 2, :].count_nonzero()
+        probe = torch.randn_like(actual)
+        inputs = (code, *shutter.field.parameters())
+        torch.testing.assert_close(torch.autograd.grad(actual, inputs, probe),
+                                   torch.autograd.grad(expected, inputs, probe))
+
+
+def test_batched_midpoint_and_shutter_match_separate_exponentials():
+    from romo_gs.geometry import se3_exp, so3_exp
+    from romo_gs.stream_mapping import midpoint, shutter_poses
+
+    gen = torch.Generator().manual_seed(10)
+
+    def sample(*shape):
+        return .2 * torch.randn(*shape, generator=gen, dtype=torch.float64)
+
+    rotation, center = so3_exp(sample(3)), sample(3)
+    pose, twists = sample(6).requires_grad_(), sample(5, 6)
+    twists[2] = 0
+    twists.requires_grad_()
+    r, c = midpoint(rotation, center, pose, 2.)
+    rb, tb = se3_exp(twists)
+    expected = r @ rb, c + tb @ r.T
+    actual = shutter_poses(rotation, center, pose, 2., twists)
+    torch.testing.assert_close(actual, expected)
+    probe = tuple(sample(*v.shape) for v in expected)
+    torch.testing.assert_close(torch.autograd.grad(actual, (pose, twists), probe),
+                               torch.autograd.grad(expected, (pose, twists), probe))

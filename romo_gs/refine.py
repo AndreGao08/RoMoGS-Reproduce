@@ -134,7 +134,7 @@ def refine(sequence, manifest, output, iterations):
                  float((values["means"] - origin).norm(dim=-1).median()))
     optimizer = scene_optimizer(splats, extent)
     device = splats["means"].device
-    visibility = control.get("transmissions", 1) == 2
+    visibility = control.get("transmissions", 1) in (2, 4)
     shutter = None
     if control.get("exposure_model") == "time_shutter":
         shutter = TimeShutter.load(source, device)

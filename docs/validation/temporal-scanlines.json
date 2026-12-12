@@ -1,0 +1,77 @@
+{
+  "samples": 4096,
+  "scenes": {
+    "static": {
+      "rgb_mae": {
+        "midpoint": 2.5370643631599137e-17,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 2.5370643631599137e-17,
+        "single_transmission": 2.7627856303758124e-17,
+        "dual_transmission": 2.7627856303758124e-17,
+        "temporal": 2.7627856303758124e-17,
+        "four_intervals": 2.7627856303758124e-17,
+        "shared_four": 2.7627856303758124e-17
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": -3.3306690738754696e-16
+    },
+    "axial": {
+      "rgb_mae": {
+        "midpoint": 0.0068762775472279054,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.0,
+        "single_transmission": 0.007407013409612348,
+        "dual_transmission": 0.007407013409612348,
+        "temporal": 0.007407013409612348,
+        "four_intervals": 0.0005389134102643808,
+        "shared_four": 0.0005389134102643808
+      },
+      "variance_px2_start_end": [
+        16.3,
+        144.3
+      ]
+    },
+    "axial_edge": {
+      "rgb_mae": {
+        "midpoint": 0.009024153865857365,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.0066051135672683045,
+        "single_transmission": 0.009861842494891315,
+        "dual_transmission": 0.007014246075469552,
+        "temporal": 0.004451541368299954,
+        "four_intervals": 0.0008885521619659022,
+        "shared_four": 0.0008885521619659022
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": -6.856093642851918e-27
+    },
+    "covarying": {
+      "rgb_mae": {
+        "midpoint": 0.0172297606765895,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.017130029151910062,
+        "single_transmission": 0.02260426557735084,
+        "dual_transmission": 0.018114717469198405,
+        "temporal": 0.002346765043758154,
+        "four_intervals": 0.0023208861638184274,
+        "shared_four": 0.0023208861638184274
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": 0.08338509749684626
+    },
+    "order_flip": {
+      "rgb_mae": {
+        "midpoint": 0.050970106511484516,
+        "fixed_order_only": 0.05001605442563973,
+        "mean_alpha_fixed_order": 0.05073937694261998,
+        "single_transmission": 0.05154044643514979,
+        "dual_transmission": 0.05127296914399348,
+        "temporal": 0.050094189548668865,
+        "four_intervals": 0.011220923285317524,
+        "shared_four": 0.049889931349722305
+      },
+      "reversed_fraction": 0.4091796875,
+      "alpha_cov_at_center": -0.03531367825971371
+    }
+  }
+}

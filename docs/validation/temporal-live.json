@@ -1,0 +1,656 @@
+{
+  "scope": "Live development trials on the same five scenes. These runs informed hyperparameter selection. Successful trajectories do not imply stable tracking. A single run supplies all online and offline results in the paired report. All timers include tracker waits.",
+  "trials": {
+    "trial_01": {
+      "scale": 1.2,
+      "features": 4400,
+      "steps": 52,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 25. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1600,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 8.0,
+      "ssim_weight": 0.2
+    },
+    "trial_02": {
+      "scale": 1.25,
+      "features": 4200,
+      "steps": 54,
+      "wall_ms": 62,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 9.788066314719092,
+      "metrics": {
+        "native_orb": {
+          "psnr": 19.385989284515382,
+          "ssim": 0.592904481291771,
+          "lpips": 0.2843038488179445
+        },
+        "pose_transfer": {
+          "psnr": 22.8259334564209,
+          "ssim": 0.7368318855762481,
+          "lpips": 0.2421670861542225
+        },
+        "test_pose_opt": {
+          "psnr": 25.739790153503417,
+          "ssim": 0.8286214143037796,
+          "lpips": 0.2212001197040081
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_03": {
+      "scale": 1.2,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 60,
+      "outcome": "ValueError: ORB lost its active map at visit 7. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 15000,
+      "per_view_insertions": 1050,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_04": {
+      "scale": 1.2,
+      "features": 4000,
+      "steps": 54,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 7. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5,
+      "tracker_requests_ahead": 2
+    },
+    "trial_05": {
+      "scale": 1.2,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 7. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_06": {
+      "scale": 1.2,
+      "features": 4200,
+      "steps": 54,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 4. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_07": {
+      "scale": 1.2,
+      "features": 4000,
+      "steps": 54,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 7. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_08": {
+      "scale": 1.25,
+      "features": 4000,
+      "steps": 55,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 2. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool",
+        "blurtanabata"
+      ],
+      "failed_scene": "blurwine",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_09": {
+      "scale": 1.2,
+      "features": 4400,
+      "steps": 55,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 10.235152016668158,
+      "metrics": {
+        "native_orb": {
+          "psnr": 19.392791843414308,
+          "ssim": 0.5868807412683964,
+          "lpips": 0.2951672080904245
+        },
+        "pose_transfer": {
+          "psnr": 22.74440703392029,
+          "ssim": 0.7244946539402009,
+          "lpips": 0.244002790376544
+        },
+        "test_pose_opt": {
+          "psnr": 25.66516399383545,
+          "ssim": 0.8275482773780822,
+          "lpips": 0.22424434833228588
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_10": {
+      "scale": 1.25,
+      "features": 3800,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 7. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_11": {
+      "scale": 1.22,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "ValueError: Nonpositive Sim(3) scale",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool",
+        "blurtanabata",
+        "blurwine"
+      ],
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_12": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 10.475904753500775,
+      "metrics": {
+        "native_orb": {
+          "psnr": 19.030266284942627,
+          "ssim": 0.5746376097202301,
+          "lpips": 0.2937119923532009
+        },
+        "pose_transfer": {
+          "psnr": 22.461524200439452,
+          "ssim": 0.7127366170287133,
+          "lpips": 0.24779884181916714
+        },
+        "test_pose_opt": {
+          "psnr": 25.84195203781128,
+          "ssim": 0.8321852296590805,
+          "lpips": 0.2193503428250551
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_13": {
+      "scale": 1.225,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 21. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_14": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 21. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_15": {
+      "scale": 1.25,
+      "features": 3200,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: Nonpositive Sim(3) scale",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool",
+        "blurtanabata",
+        "blurwine"
+      ],
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_16": {
+      "scale": 1.225,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 10.475792516852195,
+      "metrics": {
+        "native_orb": {
+          "psnr": 18.429136657714842,
+          "ssim": 0.5408310145139694,
+          "lpips": 0.2911737274378538
+        },
+        "pose_transfer": {
+          "psnr": 22.735722970962524,
+          "ssim": 0.7269173979759216,
+          "lpips": 0.24066168256103992
+        },
+        "test_pose_opt": {
+          "psnr": 25.885697269439696,
+          "ssim": 0.8322379440069199,
+          "lpips": 0.21713580414652825
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1300,
+      "map_betas": [
+        0.65,
+        0.99
+      ],
+      "depth_ratio": 14.0,
+      "ssim_weight": 0.5
+    },
+    "trial_17": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 56,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 10.220063028692069,
+      "metrics": {
+        "native_orb": {
+          "psnr": 18.076620960235594,
+          "ssim": 0.5341933958232403,
+          "lpips": 0.3302639707922935
+        },
+        "pose_transfer": {
+          "psnr": 22.358804798126222,
+          "ssim": 0.7091967031359673,
+          "lpips": 0.24436310529708863
+        },
+        "test_pose_opt": {
+          "psnr": 25.692536449432374,
+          "ssim": 0.82683285176754,
+          "lpips": 0.22129983305931092
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1500,
+      "map_betas": [
+        0.75,
+        0.99
+      ],
+      "depth_ratio": 11.0,
+      "ssim_weight": 0.45
+    },
+    "trial_18": {
+      "scale": 1.225,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 21. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1350,
+      "map_betas": [
+        0.65,
+        0.95
+      ],
+      "depth_ratio": 12.0,
+      "ssim_weight": 0.45
+    },
+    "trial_19": {
+      "scale": 1.2,
+      "features": 3800,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: Nonpositive Sim(3) scale",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool",
+        "blurtanabata",
+        "blurwine"
+      ],
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1350,
+      "map_betas": [
+        0.6,
+        0.9
+      ],
+      "depth_ratio": 12.0,
+      "ssim_weight": 0.45
+    },
+    "trial_20": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 10.221495578052487,
+      "metrics": {
+        "native_orb": {
+          "psnr": 19.079300498962404,
+          "ssim": 0.5871054418385029,
+          "lpips": 0.28806378953158857
+        },
+        "pose_transfer": {
+          "psnr": 22.30603246688843,
+          "ssim": 0.7168458759784698,
+          "lpips": 0.2315633688122034
+        },
+        "test_pose_opt": {
+          "psnr": 26.02390022277832,
+          "ssim": 0.8426517874002457,
+          "lpips": 0.20005448758602143
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1350,
+      "map_betas": [
+        0.6,
+        0.9
+      ],
+      "depth_ratio": 12.0,
+      "ssim_weight": 0.45,
+      "at_arrival": {
+        "psnr": 19.00270371437073,
+        "ssim": 0.5834013909101486,
+        "lpips": 0.31785050630569456
+      },
+      "mapped_fps_by_scene": {
+        "blurcozy2room": 10.260238238464117,
+        "blurfactory": 9.48604812593441,
+        "blurpool": 10.615667450181023,
+        "blurtanabata": 9.887810292690963,
+        "blurwine": 10.93386683334511
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "psnr": 29.51825761795044,
+          "ssim": 0.9337857216596603,
+          "lpips": 0.0676916241645813,
+          "rotation_rmse_deg": 0.06946573423353355
+        },
+        "blurfactory": {
+          "psnr": 22.858880043029785,
+          "ssim": 0.7698725014925003,
+          "lpips": 0.3036776930093765,
+          "rotation_rmse_deg": 0.6168802188070991
+        },
+        "blurpool": {
+          "psnr": 29.1682767868042,
+          "ssim": 0.8372903764247894,
+          "lpips": 0.22474219650030136,
+          "rotation_rmse_deg": 0.39871411752313174
+        },
+        "blurtanabata": {
+          "psnr": 24.322194576263428,
+          "ssim": 0.8432545512914658,
+          "lpips": 0.18761565536260605,
+          "rotation_rmse_deg": 0.4874250366338367
+        },
+        "blurwine": {
+          "psnr": 24.25189208984375,
+          "ssim": 0.8290557861328125,
+          "lpips": 0.21654526889324188,
+          "rotation_rmse_deg": 0.4737881559121029
+        }
+      }
+    },
+    "replicate_a": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "ValueError: ORB lost its active map at visit 24. Cannot merge independent gauges.",
+      "completed_maps": [
+        "blurcozy2room",
+        "blurfactory",
+        "blurpool"
+      ],
+      "failed_scene": "blurtanabata",
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1350,
+      "map_betas": [
+        0.6,
+        0.9
+      ],
+      "depth_ratio": 12.0,
+      "ssim_weight": 0.45
+    },
+    "replicate_b": {
+      "scale": 1.23,
+      "features": 4000,
+      "steps": 58,
+      "wall_ms": 72,
+      "outcome": "completed",
+      "test_views": 20,
+      "mapped_fps": 9.887302614891274,
+      "metrics": {
+        "native_orb": {
+          "psnr": 18.710338640213013,
+          "ssim": 0.5615496024489403,
+          "lpips": 0.31383562088012695
+        },
+        "pose_transfer": {
+          "psnr": 21.675010681152344,
+          "ssim": 0.68122598528862,
+          "lpips": 0.2628530953079462
+        },
+        "test_pose_opt": {
+          "psnr": 24.606527471542357,
+          "ssim": 0.773645544052124,
+          "lpips": 0.2534453483298421
+        }
+      },
+      "initial_gaussians": 16000,
+      "per_view_insertions": 1350,
+      "map_betas": [
+        0.6,
+        0.9
+      ],
+      "depth_ratio": 12.0,
+      "ssim_weight": 0.45,
+      "at_arrival": {
+        "psnr": 18.727381420135497,
+        "ssim": 0.5637538895010948,
+        "lpips": 0.3376311779022217
+      },
+      "mapped_fps_by_scene": {
+        "blurcozy2room": 9.586073720372049,
+        "blurfactory": 9.336549782948206,
+        "blurpool": 10.333966825388856,
+        "blurtanabata": 9.835818292811808,
+        "blurwine": 10.377887977207177
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "psnr": 29.538723945617676,
+          "ssim": 0.9334929883480072,
+          "lpips": 0.06716809514909983,
+          "rotation_rmse_deg": 0.13821910867011084
+        },
+        "blurfactory": {
+          "psnr": 22.478402614593506,
+          "ssim": 0.750045508146286,
+          "lpips": 0.31606072932481766,
+          "rotation_rmse_deg": 0.9537949554216916
+        },
+        "blurpool": {
+          "psnr": 29.238792896270752,
+          "ssim": 0.8396326899528503,
+          "lpips": 0.21778412908315659,
+          "rotation_rmse_deg": 0.39996810412579575
+        },
+        "blurtanabata": {
+          "psnr": 17.491957426071167,
+          "ssim": 0.5125901252031326,
+          "lpips": 0.44811439514160156,
+          "rotation_rmse_deg": 13.489772617170232
+        },
+        "blurwine": {
+          "psnr": 24.28476047515869,
+          "ssim": 0.8324664086103439,
+          "lpips": 0.21809939295053482,
+          "rotation_rmse_deg": 0.5098326032115565
+        }
+      }
+    }
+  },
+  "paired_run": "trial_20",
+  "replicates": [
+    "replicate_a",
+    "replicate_b"
+  ]
+}

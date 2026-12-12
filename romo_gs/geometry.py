@@ -21,17 +21,21 @@ class Camera:
     antialias: bool = False
 
 
-def so3_exp(vector):
+def _rodrigues(vector, a, b):
     x, y, z = vector.unbind(-1)
     zero = torch.zeros_like(x)
     skew = torch.stack((zero, -z, y, z, zero, -x, -y, x, zero), -1)
     skew = skew.reshape(*vector.shape[:-1], 3, 3)
+    identity = torch.eye(3, device=vector.device, dtype=vector.dtype)
+    return identity + a[..., None] * skew + b[..., None] * (skew @ skew)
+
+
+def so3_exp(vector):
     theta_sq = vector.square().sum(-1, keepdim=True)
     theta = theta_sq.clamp_min(1e-12).sqrt()
     a = torch.where(theta_sq < 1e-6, 1 - theta_sq / 6, torch.sin(theta) / theta)
     b = torch.where(theta_sq < 1e-6, 0.5 - theta_sq / 24, 2 * (theta / 2).sin().square() / theta.square())
-    identity = torch.eye(3, device=vector.device, dtype=vector.dtype)
-    return identity + a[..., None] * skew + b[..., None] * (skew @ skew)
+    return _rodrigues(vector, a, b)
 
 
 def se3_exp(twist):
@@ -39,10 +43,11 @@ def se3_exp(twist):
     v, w = twist.split(3, dim=-1)
     t2 = w.square().sum(-1, keepdim=True)
     t = t2.clamp_min(1e-12).sqrt()
+    a = torch.sinc(t / torch.pi)
     b = 0.5 * torch.sinc(t / (2 * torch.pi)).square()
     c = torch.where(t2 < 0.01, 1 / 6 - t2 / 120 + t2.square() / 5040, (t - t.sin()) / t.pow(3))
     cross = torch.linalg.cross(w, v)
-    return so3_exp(w), v + b * cross + c * torch.linalg.cross(w, cross)
+    return _rodrigues(w, a, b), v + b * cross + c * torch.linalg.cross(w, cross)
 
 
 def basis_from_quaternion(rotation, scale):

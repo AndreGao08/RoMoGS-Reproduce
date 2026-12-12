@@ -1,5 +1,7 @@
 # 一次排序，保留曝光内的可见性变化
 
+> 本文记录提交 `2350b55` 的双透射率方法与实验。复现下文命令时请使用该提交。最新方法见[四时段移动椭圆](temporal-ellipse.zh.md)。
+
 **同一像素上，前景什么时候挡住背景？** 对每个像素，把同一时刻的前景和背景先合成，再对时间求平均。我们让所有时刻共用一条深度列表，遍历一次，直接累加一张模糊图。Online 用两份透射率，Offline 保留四段投影和四份透射率。
 
 [实测明细](validation/visibility-results.md) · [曝光轨迹](../romo_gs/time_shutter.py) · [在线建图](../romo_gs/stream_mapping.py) · [CUDA 合成](../romo_gs/cuda/rasterize.cu) · [离线 BA](../romo_gs/refine.py)

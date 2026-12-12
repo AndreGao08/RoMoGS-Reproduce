@@ -7,7 +7,7 @@ import torch
 
 from romo_gs.geometry import Camera, so3_exp
 from romo_gs.time_shutter import TimeShutter
-from scripts.validate_shutter import time_poses
+from scripts.validate_shutter import time_poses, time_renderer
 
 
 def test_time_pose_replay_uses_the_midpoint_and_applies_each_rate_once(tmp_path):
@@ -36,7 +36,25 @@ def test_time_pose_replay_uses_the_midpoint_and_applies_each_rate_once(tmp_path)
         time_poses(shutter, row, camera)
 
 
-@pytest.mark.parametrize("model", ["ellipse", "layered", "dual", "shared"])
+def test_replay_distinguishes_shared_shape_from_shared_depth_order():
+    stream = dict(trainer="stream", shutter_intervals=1)
+    assert time_renderer(stream) == "ellipse"
+    assert time_renderer(dict(stream, transmissions=2)) == "dual"
+    assert time_renderer(dict(trainer="refine", shutter_intervals=4)) == "layered"
+    shared = dict(shutter_intervals=4, transmissions=4, shared_depth_order=True)
+    assert time_renderer(dict(shared, trainer="refine")) == "shared"
+    assert time_renderer(dict(shared, trainer="stream")) == "shared"
+    temporal = dict(shared, trainer="stream", online_approximation="regressed_motion_shared_ellipse")
+    assert time_renderer(temporal) == "temporal"
+    with pytest.raises(ValueError, match="interval count"):
+        time_renderer(dict(temporal, shutter_intervals=1))
+    with pytest.raises(ValueError, match="four transmissions"):
+        time_renderer(dict(temporal, transmissions=2))
+    with pytest.raises(ValueError, match="shared depth order"):
+        time_renderer(dict(temporal, shared_depth_order=False))
+
+
+@pytest.mark.parametrize("model", ["ellipse", "layered", "dual", "shared", "temporal"])
 def test_linear_only_keeps_the_trained_renderer_and_sweep(tmp_path, monkeypatch, model):
     from types import SimpleNamespace
 
@@ -70,8 +88,9 @@ def test_linear_only_keeps_the_trained_renderer_and_sweep(tmp_path, monkeypatch,
         assert not config.ode_midpoint and view.antialias
         return SimpleNamespace(rgb="layered"), None
 
-    def visibility(splats, colors, poses, view, *, intervals):
-        name = "shared" if intervals else "dual"
+    def visibility(splats, colors, poses, view, *, intervals, temporal):
+        assert not (intervals and temporal)
+        name = "temporal" if temporal else "shared" if intervals else "dual"
         calls.append((name, poses[1]))
         return SimpleNamespace(rgb=name), None
 
@@ -84,7 +103,7 @@ def test_linear_only_keeps_the_trained_renderer_and_sweep(tmp_path, monkeypatch,
     assert dict(replay.predictions(*args, None, None)) == {"sharp": 0., "ellipse": 0., "integral": 1.}
     images = dict(replay.predictions(*args, shutter, model))
     assert images["linear_only"] == images[model]
-    expected = ["ellipse", model, "layered"] if model in ("dual", "shared") else ["ellipse", "layered"]
+    expected = ["ellipse", model, "layered"] if model in ("dual", "shared", "temporal") else ["ellipse", "layered"]
     assert [name for name, _ in calls] == [*expected, model]
     for (_, centers), rate in zip(calls, [*[.48]*len(expected), .4], strict=True):
         torch.testing.assert_close(centers, ticks * torch.tensor([rate, 0., 0.]))
