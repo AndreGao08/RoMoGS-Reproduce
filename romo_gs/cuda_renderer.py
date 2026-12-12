@@ -63,6 +63,16 @@ class _Composite(torch.autograd.Function):
         return value, None, None, None, None, None, None, None, None
 
 
+def render_ellipses(packed, xy, z, bound, edges, height, width):
+    """Encoded RGB only. The shutter is already included in each ellipse."""
+    # The tile kernel ignores the speed input at zero exposure.
+    keys, ids = extension().swept_tiles(xy, xy, z, bound, 0., height, width, 8, 3.5)
+    offsets = torch.searchsorted(keys, edges, out_int32=True)
+    state = _Composite.apply(packed, ids, offsets, packed.new_empty(0),
+                             (height, width, 8), 0., False, None, None)
+    return state[..., :3]
+
+
 def rasterize(projection, tiles, height, width, exposure, mode, samples, score, color_transfer,
               *, expected_depth=False, observed=None):
     mean, conic, speed, depth, opacity, color, _ = projection

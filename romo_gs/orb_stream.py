@@ -1,5 +1,7 @@
 """Frame-synchronous ORB poses and sparse depths, in the tracker’s own gauge."""
 from contextlib import contextmanager
+from dataclasses import dataclass
+from io import StringIO
 import os
 import subprocess
 
@@ -14,19 +16,35 @@ from .protocol import FRAME_COUNT, TEST_IDS, TRAIN_IDS
 from .sequence import Observation, rgb_image, verify_tracking_only_holdout
 
 
+UPDATES = "orb_poses.tsv.updates.tsv"
+
+
+@dataclass(frozen=True)
+class StreamObservation(Observation):
+    # Slot -> camera-to-world [R | c] published by ORB for an older training keyframe.
+    keyframes: dict[int, torch.Tensor]
+
+
+def _by_visit(stream, count):
+    line = stream.readline()
+    for i in range(count):
+        rows = []
+        while line and int(line.split()[0]) == i:
+            rows.append(line)
+            line = stream.readline()
+        yield "".join(rows)
+    if line:
+        raise ValueError("Unexpected or out-of-order ORB snapshot rows")
+
+
 def replay(raw, images):
     """Replay only the per-visit snapshots. No final trajectory or global tracks."""
     read_schedule(raw, images)
-    with (raw / "orb_poses.tsv").open() as poses, (raw / "orb_landmarks.tsv").open() as points:
-        line = points.readline()
-        for i, pose in enumerate(poses):
-            rows = []
-            while line and int(line.split()[0]) == i:
-                rows.append(line)
-                line = points.readline()
-            yield pose, "".join(rows)
-        if line:
-            raise ValueError("Unexpected or out-of-order landmark rows")
+    # Earlier captures predate the keyframe stream.
+    path = raw / UPDATES
+    with ((raw / "orb_poses.tsv").open() as poses, (raw / "orb_landmarks.tsv").open() as points,
+          (path.open() if path.exists() else StringIO()) as updates):
+        yield from zip(poses, _by_visit(points, len(images)), _by_visit(updates, len(images)), strict=True)
 
 
 @contextmanager
@@ -48,14 +66,15 @@ def live(raw, images, k, size, tracker, vocabulary, bootstrap):
             raise RuntimeError(f"Missing tracker message {prefix}. See {log.name}")
 
         def packets():
-            with poses.open() as trajectory, points.open() as landmarks:
+            with poses.open() as trajectory, points.open() as landmarks, (raw / UPDATES).open() as updates:
                 for i in range(len(images)):
                     if i == 0:
                         advance()
-                    count = int(receive("ROMO_PACKET "))
+                    count, revised = map(int, receive("ROMO_PACKET ").split())
                     if i + 1 < len(images):
                         advance()
-                    yield trajectory.readline(), "".join(landmarks.readline() for _ in range(count))
+                    yield (trajectory.readline(), "".join(landmarks.readline() for _ in range(count)),
+                           "".join(updates.readline() for _ in range(revised)))
 
         def advance():
             proc.stdin.write("1")
@@ -82,7 +101,7 @@ class DirectSequence:
         self.map_id = self.previous = None
         folder.mkdir(parents=True)
 
-    def append(self, pose_line, point_lines, device):
+    def append(self, pose_line, point_lines, update_lines, device):
         fields = np.fromstring(pose_line, sep=" ")
         i = len(self.schedule)
         if (len(fields) not in (4, 11) or i >= FRAME_COUNT or fields[0] != i
@@ -101,6 +120,12 @@ class DirectSequence:
             if self.map_id is not None and fields[3] != self.map_id:
                 raise ValueError("Cannot combine different ORB maps")
             self.map_id = fields[3]
+        updates = np.fromstring(update_lines, sep=" ").reshape(-1, 10)
+        prior = updates[:, 2]
+        if (not np.isfinite(updates).all() or not ((updates[:, 0] == i) & (updates[:, 1] == fields[3])).all()
+                or not ((prior >= 0) & (prior < i) & (prior == prior.astype(int))).all()
+                or len(np.unique(prior)) != len(prior)):
+            raise ValueError("Invalid earlier keyframes in ORB snapshot")
         c2w = np.eye(4)
         c2w[:3, :3] = Rotation.from_quat(fields[7:]).as_matrix()
         c2w[:3, 3] = fields[4:7]
@@ -140,7 +165,13 @@ class DirectSequence:
 
         camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]), tensor(velocity),
                         tensor(angular), EXPOSURE_SECONDS, h, w, True)
-        return Observation(slot, i / FPS, camera, tensor(image) / 255, None, tensor(points), None)
+        slots = {r["physical_dataset_index"]: r["dataset_index"] for r in self.records if r["split"] == "train"}
+        keyframes = {}
+        if len(updates):
+            rotation = Rotation.from_quat(updates[:, 6:]).as_matrix()
+            poses = tensor(np.concatenate((rotation, updates[:, 3:6, None]), axis=2))
+            keyframes = {slots[j]: pose for j, pose in zip(prior, poses) if j in slots}
+        return StreamObservation(slot, i / FPS, camera, tensor(image) / 255, None, tensor(points), None, keyframes)
 
     def finish(self):
         ids = [r["physical_dataset_index"] for r in self.records]
@@ -152,6 +183,7 @@ class DirectSequence:
                    physical_dataset_indices=ids, physical_train_ids=train, physical_test_ids=test, frames=self.records,
                    tracker=dict(track_all_frames=True, forward_capture=str(self.raw.resolve()), schedule=self.schedule,
                                 pose_source="orb_poses.tsv", native_keyframe_fallback_ids=[],
+                                keyframe_updates=UPDATES if (self.raw / UPDATES).exists() else None,
                                 missing_train_ids=sorted(set(TRAIN_IDS)-set(train)),
                                 missing_test_ids=sorted(set(TEST_IDS)-set(test))),
                    orb_test_poses=dict(source="orb", c2w={str(i): self.records[i]["c2w"] for i in vi}),

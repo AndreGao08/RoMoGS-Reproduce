@@ -52,6 +52,7 @@ def evaluate_scene(work, truth, metrics, device):
         result["online_timing"] = read(run / ONLINE_DIR / "summary.json")
         result["online_controls"] = read(run / ONLINE_DIR / "control.json")
         tracker["pose_source"] = doc["tracker"]["pose_source"]
+        tracker["keyframe_updates"] = doc["tracker"].get("keyframe_updates")
     for stage in stages:
         snapshot = run / ONLINE_DIR if stage == "online" else run
         poses = {slots[c["uid"]]: np.linalg.inv(c["pose"]) for c in read(snapshot / "tracked_info.json")["cameras"]}
@@ -138,9 +139,20 @@ def markdown(data, results_filename="results.json"):
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
     if direct:
-        lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian. "
-                      "Offline refinement, when present, continued the same map with photometric bundle "
-                      "adjustment and Neural ODE exposure integration."])
+        lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
+        if all(scene["tracker"].get("keyframe_updates") for scene in scenes.values()):
+            lines.append("Each camera started at its direct TrackMonocular pose. When ORB revised a past "
+                         "training keyframe, its replay camera and the centers seeded in it moved together. "
+                         "The original camera records and the native test poses stayed unchanged.")
+        if "refined" in stages:
+            models = {scene["training_controls"]["exposure_model"] for scene in scenes.values()}
+            lines.append("Offline photometric bundle adjustment continued the saved map, midpoints and motion.")
+            if models == {"analytic_chord"}:
+                lines.append("Each exposure used one constant body twist. The rasterizer integrated each "
+                             "Gaussian along the straight line between its projected shutter endpoints, "
+                             "centered at the midpoint projection.")
+            elif models == {"ode"}:
+                lines.append("Offline exposure integration used the Neural ODE.")
         if "pose_transfer" in data["equal_weight_scene_means"]["online"]:
             lines.extend(["", "## Post-run pose transfer", "",
                           "Apply the two bracketing training pose corrections to the native test camera. "

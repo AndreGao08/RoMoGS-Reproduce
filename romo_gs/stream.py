@@ -23,7 +23,7 @@ def online(scene, work, capture, seed, steps):
     images, k, h, w = read_inputs(scene.resolve(), ROOT / "configs/deblurnerf-intrinsics.json")
     raw = capture if capture else work / "capture"
     seq = DirectSequence(images, k, (h, w), raw, work / "input")
-    mapper = OnlineMap(seed, steps)
+    mapper = OnlineMap(seed, steps, (h, w))
     source = (nullcontext(replay(raw, images)) if capture else
               live(raw, images, k, (h, w), ROOT / "build/orb/romo_orb",
                    vendor / "ORB_SLAM3/Vocabulary/ORBvoc.txt", SCENES[scene.name][1]))
@@ -81,7 +81,7 @@ def main():
                 capture = capture / "capture"
             online(args.data / name, root / name, capture, args.seed, args.steps)
     if args.refine_steps:
-        from .offline_ode import refine
+        from .refine import refine
         for name in scenes:
             work = root / name
             manifest = work / "input/sequence.json"

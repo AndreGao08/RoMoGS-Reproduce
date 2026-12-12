@@ -3,6 +3,8 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <opencv2/imgcodecs.hpp>
@@ -51,6 +53,11 @@ int main(int argc, char** argv) {
     std::ifstream frames(argv[3]);
     std::ofstream poses(argv[4]);
     std::ofstream landmarks(argv[5]);
+    std::ofstream updates;
+    if (stream) {
+        updates.open(std::string(argv[4]) + ".updates.tsv");
+        updates << std::setprecision(17);
+    }
     if (!frames || !poses || !landmarks)
         throw std::runtime_error("Could not open input or output stream");
     poses << std::setprecision(17);
@@ -87,13 +94,15 @@ int main(int argc, char** argv) {
     auto next = std::chrono::steady_clock::now();
     // The mapper acknowledges a packet when it starts processing it. At most
     // one subsequent TrackMonocular call can then overlap that update.
-    auto publish = [&](int count) {
+    std::map<double, int> visits;
+    auto publish = [&](int count, int revised) {
         if (!stream) return;
         poses.flush();
         landmarks.flush();
-        if (!poses || !landmarks)
+        updates.flush();
+        if (!poses || !landmarks || !updates)
             throw std::runtime_error("Could not publish ORB snapshot");
-        std::cout << "\nROMO_PACKET " << count << std::endl;
+        std::cout << "\nROMO_PACKET " << count << ' ' << revised << std::endl;
     };
     if (stream)
         std::cout << "\nROMO_READY" << std::endl;
@@ -140,7 +149,7 @@ int main(int argc, char** argv) {
             map_events << index << '\t' << time << '\n';
         if (state != 2) {
             poses << index << '\t' << time << '\t' << state << "\t-1\n";
-            publish(0);
+            publish(0, 0);
             continue;
         }
 
@@ -166,7 +175,31 @@ int main(int argc, char** argv) {
         poses << index << '\t' << time << '\t' << state << '\t' << map << '\t'
               << position.x() << '\t' << position.y() << '\t' << position.z() << '\t'
               << q.x() << '\t' << q.y() << '\t' << q.z() << '\t' << q.w() << '\n';
-        publish(snapshot.points.size());
+        // A later local BA can change earlier keyframes. Snapshot their native
+        // poses before accepting the next image, retaining the original stream.
+        int revised = 0;
+        if (stream && map >= 0) {
+            for (auto* point : slam.GetTrackedMapPoints()) {
+                if (!point) continue;
+                auto* active = point->GetMap();
+                if (!active || active->GetId() != static_cast<unsigned long>(map)) continue;
+                std::unique_lock<std::mutex> lock(active->mMutexMapUpdate);
+                for (auto* keyframe : active->GetAllKeyFrames()) {
+                    const auto prior = visits.find(keyframe->mTimeStamp);
+                    if (prior == visits.end() || keyframe->isBad()) continue;
+                    const auto pose = keyframe->GetPoseInverse();
+                    const auto p = pose.translation();
+                    const auto r = pose.unit_quaternion();
+                    updates << index << '\t' << map << '\t' << prior->second << '\t'
+                            << p.x() << '\t' << p.y() << '\t' << p.z() << '\t'
+                            << r.x() << '\t' << r.y() << '\t' << r.z() << '\t' << r.w() << '\n';
+                    ++revised;
+                }
+                break;
+            }
+            visits[time] = index;
+        }
+        publish(snapshot.points.size(), revised);
     }
     if (report_loop_events)
         std::this_thread::sleep_for(std::chrono::seconds(2));

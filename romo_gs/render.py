@@ -76,10 +76,9 @@ def tile_lists(center, speed, depth, cov, exposure, height, width, size, radius=
         from .cuda_renderer import extension
         keys, ids = extension().swept_tiles(center.contiguous(), speed.contiguous(), depth.contiguous(),
                                            cov.contiguous(), exposure, height, width, size, radius)
-        sorted_keys, order = keys.sort(stable=True)
         tile_edges = torch.arange(rows * columns + 1, device=device, dtype=torch.long) << 32
-        counts = torch.searchsorted(sorted_keys, tile_edges).diff()
-        return Tiles(ids[order], counts, size, rows, columns)
+        counts = torch.searchsorted(keys, tile_edges).diff()
+        return Tiles(ids, counts, size, rows, columns)
     sweep = speed * exposure
     # Cull splats outside the image before expanding over all tile rows.
     # The row sweep below uses endpoints at half exposure plus a quarter

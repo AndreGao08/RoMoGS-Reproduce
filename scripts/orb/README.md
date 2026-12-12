@@ -2,7 +2,15 @@
 
 The tracker reads `images_1/000.png` through `033.png` once, in order, with 30 Hz timestamps. All 34 images enter tracking. Only covered blurred training frames supply landmark pixels and colors to the mapper.
 
-For the direct path use `scripts/run_orb_romo.sh --stream --output outputs/live`. The native process publishes a packet after flushing each pose and its current map points. A request from the mapper lets the tracker start the next input. This bounds overlap to one subsequent tracking call. The camera-to-world transform in `orb_poses.tsv` is the inverse of the returned world-to-camera transform. `--captures` replays that file and `orb_landmarks.tsv`. The historical `run` and `prepare` commands below use a different, final-trajectory protocol.
+For the direct path use `scripts/run_orb_romo.sh --stream --output outputs/live`. A request from the mapper lets the tracker start the next input. This bounds overlap to one subsequent tracking call. Each packet contains the following data, flushed before that next call.
+
+| File | Per-visit data |
+|---|---|
+| `orb_poses.tsv` | Input index, timestamp, state, map ID and the inverse of the pose returned by `TrackMonocular` on success |
+| `orb_landmarks.tsv` | Input index, map ID, world XYZ and observed pixel coordinates |
+| `orb_poses.tsv.updates.tsv` | Visit, map ID, **earlier** keyframe index, current keyframe center and camera-to-world quaternion in xyzw order |
+
+`--captures` replays these files. Older captures without the update file retain their original camera bases. The mapper accepts only training keyframe revisions published at training visits. It retains the raw trajectory for scoring. The direct path uses the repository's snapshot patch and enables the [calibrated monocular initialization patch](calibrated-bootstrap.patch) except on Cozy2Room. It uses the request protocol and a 33 ms minimum interval. The historical `run` and `prepare` commands below use the final trajectory.
 
 From the repository root, build the tracker against the patched ORB-SLAM3 checkout, Pangolin, Eigen and OpenCV 4.4 or later. The pipeline wrapper performs this build automatically. [Pipeline quick start](../../README.md#quick-start)
 
@@ -22,7 +30,7 @@ python -m romo_gs.orb_frontend prepare --scene data/deblurnerf/blurwine \
   --capture outputs/wine-frontend/capture --output outputs/wine-prepared
 ```
 
-The frontend uses 4,000 features and FAST thresholds 12/5. Wall-clock delivery intervals are 1,000 ms for Factory and Tanabata and 500 ms elsewhere. Cozy2Room uses `--no-calibrated-bootstrap`. Thread scheduling can change fresh tracks. Replay uses the recorded trajectory and its original image paths. [Camera calibration](../../configs/deblurnerf-intrinsics.json)
+The frontend uses 4,000 features and FAST thresholds 12/5. Historical captures use wall-clock delivery intervals of 1,000 ms for Factory and Tanabata and 500 ms elsewhere. Cozy2Room uses `--no-calibrated-bootstrap`. Thread scheduling can change fresh tracks. Replay uses the recorded trajectory and its original image paths. [Camera calibration](../../configs/deblurnerf-intrinsics.json)
 
 ## Building dependencies
 

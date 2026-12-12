@@ -1,4 +1,5 @@
 """Bounded single-view online updates with moment-matched shutter footprints."""
+from dataclasses import replace
 from hashlib import sha256
 
 import numpy as np
@@ -6,17 +7,24 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from .cuda_renderer import extension, project_ode, rasterize
+from .cuda_renderer import extension, project_ode, render_ellipses
 from .frozen_map import save_model
 from .geometry import SH0, so3_exp
-from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
+from .mapping_io import ONLINE_DIR, save_motion, write_json
 from .ode import se3_exp
-from .protocol import TRAIN_IDS
-from .render import tile_lists
+from .protocol import FRAME_COUNT, TRAIN_IDS
 
 
-INITIAL_POINTS = 8000
-POINTS_PER_FRAME = 2000
+INITIAL_POINTS = 14000
+POINTS_PER_FRAME = 2400
+DEPTH_RATIO = 8.
+
+
+def world_centers(rays, bases, owners):
+    """Unproject a normalized image coordinate and log depth in its source camera."""
+    local = F.pad(rays[:, :2], (0, 1), value=1.) * (rays[:, 2:] * DEPTH_RATIO).exp()
+    pose = bases[owners]
+    return torch.bmm(pose[:, :, :3], local.unsqueeze(-1)).squeeze(-1) + pose[:, :, 3]
 
 
 def shutter_ellipse(cov, opacity, sweep):
@@ -38,35 +46,56 @@ def midpoint(rotation, center, pose, pivot):
     return corrected, center + shift
 
 
-def projection_graph(splats, height, width, ticks, pivot):
-    """Capture the fixed-size projection and its VJP. Tile lists remain dynamic."""
-    def project(rotation, center, intrinsics, pose, motion, means, quats, scales, opacities, rgb):
-        rotation, center = midpoint(rotation, center, pose, pivot)
-        rb, tb = se3_exp(ticks * motion)
-        pixels, valid, _, z, a, cov = project_ode(
-            means, quats, scales.exp(), opacities.sigmoid(), rotation @ rb,
-            center + tb @ rotation.T, intrinsics, height, width, True)
-        sweep = pixels[:, 4] - pixels[:, 0]
-        cov, conic, a = shutter_ellipse(cov, a, sweep)
-        # Match the rasterizer's 1/255 cutoff. Shrink only the tile bound,
-        # leaving the differentiable footprint and its mass unchanged.
-        with torch.no_grad():
-            z = torch.where(valid & (a >= 1/255), z, 0.)
-            r2 = (2*(255*a).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
-            cov = cov * (r2[:, None] / 3.5**2)
-        return pixels[:, 2].contiguous(), conic, sweep.detach(), z.detach(), a, rgb.clamp_min(0), cov.detach()
+def w2c(rotation, center):
+    matrix = torch.eye(4, device=center.device, dtype=center.dtype)
+    matrix[:3, :3] = rotation.T
+    matrix[:3, 3] = -rotation.T @ center
+    return matrix
 
-    ref = splats["means"]
+
+def project_shutter(rotation, center, intrinsics, height, width, ticks, motion,
+                    means, quats, scales, opacities, rgb, *, moments):
+    """Both stages use the same midpoint and projected endpoint displacement."""
+    rb, tb = se3_exp(ticks * motion)
+    pixels, valid, conic, z, a, cov = project_ode(
+        means, quats, scales.exp(), opacities.sigmoid(), rotation @ rb,
+        center + tb @ rotation.T, intrinsics, height, width, True)
+    sweep = pixels[:, 4] - pixels[:, 0]
+    if moments:
+        cov, conic, a = shutter_ellipse(cov, a, sweep)
+        sweep = sweep.detach()
+    # Only shorten the tile bound. Outside this radius even the peak
+    # instantaneous contribution is below the rasterizer's 1/255 cutoff.
+    with torch.no_grad():
+        z = torch.where(valid & (a >= 1/255), z, 0.)
+        r2 = (2*(255*a).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
+        bound = cov * (r2[:, None] / 3.5**2)
+    return (pixels[:, 2].contiguous(), conic, sweep, z, a, rgb, bound), pixels
+
+
+def projection_graph(splats, height, width, ticks, pivot, bases, owners):
+    """Capture the fixed-size projection and its VJP. Tile lists remain dynamic."""
+    def project(rotation, center, intrinsics, pose, motion, rays, quats, scales, opacities, rgb):
+        means = world_centers(rays, bases, owners)
+        rotation, center = midpoint(rotation, center, pose, pivot)
+        projection, _ = project_shutter(rotation, center, intrinsics, height, width, ticks, motion,
+                                        means, quats, scales, opacities, rgb.clamp_min(0), moments=True)
+        xy, conic, sweep, z, a, color, bound = projection
+        packed = torch.cat((xy, conic, torch.zeros_like(sweep), a[:, None], color), dim=1)
+        return packed, xy.detach(), z, bound
+
+    ref = splats["rays"]
     sample = (torch.eye(3, device=ref.device), ref.new_zeros(3), ref.new_ones(4),
               ref.new_zeros(6, requires_grad=True), ref.new_zeros(6, requires_grad=True))
-    return torch.cuda.make_graphed_callables(project, (*sample, *splats.values()))
+    graph = torch.cuda.make_graphed_callables(project, (*sample, *splats.values()))
+    tiles = ((height + 7) // 8) * ((width + 7) // 8)
+    edges = torch.arange(tiles + 1, device=ref.device) << 32
 
+    def render(view, camera):
+        projection = graph(view.rotation, view.center, view.intrinsics, *camera, *splats.values())
+        return render_ellipses(*projection, edges, height, width)
 
-def render(project, splats, view, camera):
-    projection = project(view.rotation, view.center, view.intrinsics, *camera, *splats.values())
-    xy, _, sweep, z, _, _, cov = projection
-    tiles = tile_lists(xy, sweep, z, cov, 0., view.height, view.width, 8, compact=True)
-    return rasterize(projection, tiles, view.height, view.width, 0., "sharp", 5, None, COLOR_TRANSFER).rgb
+    return render
 
 
 def sparse_depth(obs, uv, color):
@@ -98,13 +127,13 @@ def seed_points(obs, prediction, count):
     color = rgb[y, x]
     depth = sparse_depth(obs, uv, color)
     rays = (uv - view.intrinsics[2:]) / view.intrinsics[:2]
-    means = (F.pad(rays, (0, 1), value=1.) * depth[:, None]) @ view.rotation.T + view.center
-    radius = 5. if prediction is None else 2.2
+    rays = torch.cat((rays, depth.log()[:, None] / DEPTH_RATIO), dim=1)
+    radius = 5. if prediction is None else 1.7
     scale = (depth * radius / view.intrinsics[0]).log()[:, None].repeat(1, 3)
     q = rgb.new_zeros(count, 4)
     q[:, 0] = 1
-    a = rgb.new_full((count,), 0. if prediction is None else -1.5)
-    return dict(means=means, quats=q, scales=scale, opacities=a, rgb=color)
+    a = rgb.new_full((count,), 0. if prediction is None else -.7)
+    return dict(rays=rays, quats=q, scales=scale, opacities=a, rgb=color)
 
 
 def warmup():
@@ -119,7 +148,7 @@ def warmup():
 
 
 class OnlineMap:
-    def __init__(self, seed, steps):
+    def __init__(self, seed, steps, size):
         if steps < 1:
             raise ValueError("Expected a positive number of updates per observation")
         self.seed, self.steps = seed, steps
@@ -127,22 +156,41 @@ class OnlineMap:
         torch.manual_seed(seed)
         self.ticks = torch.arange(-2, 3, device="cuda")[:, None] * .25
         self.frames = {}
+        self.original = {}
         self.count = 0
         capacity = INITIAL_POINTS + POINTS_PER_FRAME * (len(TRAIN_IDS) - 1)
+        # Keep these tensors at stable addresses. Local BA updates their values
+        # between graph replays. No image or tracker output is needed for setup.
+        self.pivot = torch.ones((), device="cuda")
+        self.bases = torch.zeros((FRAME_COUNT, 3, 4), device="cuda")
+        self.owners = torch.zeros(capacity, device="cuda", dtype=torch.long)
         self.splats = {key: torch.full((capacity, *shape), -20. if key == "opacities" else 0.,
                                        device="cuda", requires_grad=True)
-                       for key, shape in (("means", (3,)), ("quats", (4,)), ("scales", (3,)),
+                       for key, shape in (("rays", (3,)), ("quats", (4,)), ("scales", (3,)),
                                           ("opacities", ()), ("rgb", (3,)))}
         with torch.no_grad():
             self.splats["quats"][:, 0] = 1
+        self.render = projection_graph(self.splats, *size, self.ticks, self.pivot, self.bases, self.owners)
+        rates = dict(rays=.00016, quats=.01, scales=.025, opacities=.12, rgb=.018)
+        self.optimizer = torch.optim.Adam([dict(name=k, params=[p], lr=rates[k])
+                                           for k, p in self.splats.items()], eps=1e-15, foreach=False)
 
     def update(self, obs):
         from fused_ssim import fused_ssim
         if obs.index in self.frames or len(self.frames) >= len(TRAIN_IDS) or obs.reference is not None:
             raise ValueError("Expected a new blurred training observation")
         view = obs.camera
+        self.original[obs.index] = view
+        # Each training camera is a view into bases. One native BA update moves
+        # both the replay camera and all centers born in it, preserving their rays.
+        for index, pose in obs.keyframes.items():
+            self.bases[index].copy_(pose)
+        base = self.bases[obs.index]
+        base[:, :3].copy_(view.rotation)
+        base[:, 3].copy_(view.center)
+        view = replace(view, rotation=base[:, :3], center=base[:, 3])
         if not self.frames:
-            self.pivot = float(((obs.landmarks[:, :3] - view.center) @ view.rotation[:, 2]).median())
+            self.pivot.copy_(((obs.landmarks[:, :3] - view.center) @ view.rotation[:, 2]).median())
         pose = view.center.new_zeros(6, requires_grad=True)
         motion = torch.cat((view.velocity, view.angular)) * (.15 * view.exposure)
         # The blur footprint is even in motion. Avoid a stationary point at zero.
@@ -151,18 +199,12 @@ class OnlineMap:
         camera = pose, motion.requires_grad_()
         camera_opt = torch.optim.Adam([dict(params=[pose], lr=.00085 if self.frames else 0.),
                                        dict(params=[motion], lr=.0015)], foreach=False)
-        if not self.frames:
-            self.project = projection_graph(self.splats, view.height, view.width, self.ticks, self.pivot)
-            predicted = None
-            rates = dict(means=.000225*self.pivot, quats=.01, scales=.025, opacities=.08, rgb=.012)
-            self.optimizer = torch.optim.Adam([dict(name=k, params=[p], lr=rates[k])
-                                               for k, p in self.splats.items()], eps=1e-15, foreach=False)
-        else:
-            with torch.no_grad():
-                predicted = render(self.project, self.splats, view, camera)
-        new = seed_points(obs, predicted, POINTS_PER_FRAME if self.frames else INITIAL_POINTS)
-        end = self.count + len(new["means"])
         with torch.no_grad():
+            predicted = self.render(view, camera) if self.frames else None
+        new = seed_points(obs, predicted, POINTS_PER_FRAME if self.frames else INITIAL_POINTS)
+        end = self.count + len(new["rays"])
+        with torch.no_grad():
+            self.owners[self.count:end].fill_(obs.index)
             for k, values in new.items():
                 self.splats[k][self.count:end].copy_(values)
         self.count = end
@@ -171,7 +213,7 @@ class OnlineMap:
         for step in range(self.steps):
             i = obs.index if step % 6 == 0 else ids[self.rng.integers(len(ids))]
             v, ref, params, opt = self.frames[i]
-            pred = render(self.project, self.splats, v, params).permute(2, 0, 1)[None].contiguous()
+            pred = self.render(v, params).permute(2, 0, 1)[None].contiguous()
             loss = .8 * (pred - ref).abs().mean() + .2 * (1 - fused_ssim(pred, ref))
             loss.backward()
             for optimizer in (self.optimizer, opt):
@@ -183,14 +225,9 @@ class OnlineMap:
         dest = output / ONLINE_DIR
         dest.mkdir(parents=True)
         active = {k: p[:self.count] for k, p in self.splats.items()}
+        active["means"] = world_centers(active.pop("rays"), self.bases, self.owners[:self.count])
         rgb = active["rgb"]
         save_model(dest, dict(active, sh0=((rgb - .5) / SH0)[:, None], sh_rest=rgb.new_empty(len(rgb), 0, 3)))
-
-        def w2c(rotation, center):
-            matrix = torch.eye(4, device=center.device)
-            matrix[:3, :3] = rotation.T
-            matrix[:3, 3] = -rotation.T @ center
-            return matrix.tolist()
 
         def motion(i, _):
             view, _, (_, sweep), _ = self.frames[i]
@@ -198,11 +235,14 @@ class OnlineMap:
 
         save_motion(dest, motion, list(self.frames))
         write_json(dest / "tracked_info.json", {"cameras": [
-            dict(uid=i, raw_pose=w2c(v.rotation, v.center),
-                 pose=w2c(*midpoint(v.rotation, v.center, pose, self.pivot)))
+            dict(uid=i, raw_pose=w2c(self.original[i].rotation, self.original[i].center).tolist(),
+                 base_pose=w2c(v.rotation, v.center).tolist(),
+                 pose=w2c(*midpoint(v.rotation, v.center, pose, self.pivot)).tolist())
             for i, (v, _, (pose, _), _) in self.frames.items()]})
         write_json(dest / "control.json", dict(
             trainer="stream", exposure_model="shutter_moments", seed=self.seed, steps=self.steps,
+            center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
+            initial_points=INITIAL_POINTS, points_per_frame=POINTS_PER_FRAME,
             anchor_index=next(iter(self.frames)), training_dataset_indices=list(self.frames),
             manifest_sha256=sha256(manifest.read_bytes()).hexdigest()))
         (dest / "config.yaml").write_text(yaml.safe_dump({"Model": {"use_anti_aliasing": True}}))

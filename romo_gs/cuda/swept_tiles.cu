@@ -1,4 +1,5 @@
 #include <ATen/ATen.h>
+#include <ATen/cuda/cub.h>
 #include <c10/cuda/CUDAException.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
@@ -139,6 +140,15 @@ std::vector<at::Tensor> swept_tile_entries(const at::Tensor& center, const at::T
             points, exposure, radius, width, height, size, rows, columns,
             counts.data_ptr<int64_t>(), keys.data_ptr<int64_t>(), ids.data_ptr<int32_t>());
         C10_CUDA_KERNEL_LAUNCH_CHECK();
+        // Stable sort carries the 32-bit Gaussian IDs directly. All depth bits
+        // are significant, but only the low tile bits can ever be nonzero.
+        auto sorted_keys = at::empty_like(keys);
+        auto sorted_ids = at::empty_like(ids);
+        const int end_bit = 32 + at::cuda::cub::get_num_bits(rows * columns - 1);
+        at::cuda::cub::radix_sort_pairs(
+            keys.data_ptr<int64_t>(), sorted_keys.data_ptr<int64_t>(), ids.data_ptr<int32_t>(),
+            sorted_ids.data_ptr<int32_t>(), count, false, 0, end_bit);
+        return {sorted_keys, sorted_ids};
     }
     return {keys, ids};
 }
