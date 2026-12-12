@@ -10,13 +10,13 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from .cuda_renderer import project_ode, rasterize_ode
 from .density import density_control, ndc_position_gradient, scene_optimizer
 from .frozen_map import save_model
 from .geometry import SH0, eval_sh
 from .losses import photometric
 from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
-from .ode import ODECameraCompensator, build_segments, residual_penalty
+from .ode import ODECameraCompensator, residual_penalty
+from .shutter import render_ode
 
 
 class Frame:
@@ -99,12 +99,8 @@ def render_training(splats, frame, view, ode, cfg, degree):
     means = splats["means"]
     coeffs = torch.cat((splats["sh0"], splats["sh_rest"][:, :(degree+1)**2-1]), dim=1)
     colors = eval_sh(degree, coeffs, F.normalize(means - mid.center, dim=-1))
-    pixels, valid, conic, depth, opacity, cov = project_ode(
-        means, splats["quats"], splats["scales"].exp(), splats["opacities"].sigmoid(),
-        rotations[0], centers[0], mid.intrinsics, mid.height, mid.width, mid.antialias)
-    projection = (None, conic, None, depth, opacity, colors, cov)
-    segments = build_segments(pixels, conic, cfg)
-    render = rasterize_ode(projection, segments, valid, mid, cfg, None, COLOR_TRANSFER)
+    render, pixels = render_ode(means, splats["quats"], splats["scales"].exp(), splats["opacities"].sigmoid(),
+                                colors, (rotations[0], centers[0]), mid, cfg, COLOR_TRANSFER)
     return render, pixels, twists
 
 

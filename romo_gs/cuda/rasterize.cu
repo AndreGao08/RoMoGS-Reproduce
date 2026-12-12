@@ -2,6 +2,7 @@
 #include <c10/cuda/CUDAException.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
+#include <climits>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -85,18 +86,40 @@ __device__ Footprint footprint(float dx, float dy, float xx, float xy, float yy,
     return {integral, first, second};
 }
 
-template <bool analytic, bool with_depth>
+constexpr int shutter_tile = 8;
+
+// Each shutter layer has its own unpadded image and tile grid. Pixel
+// coordinates are local to the layer, but the state index spans all layers.
+template <bool layered>
+__device__ int pixel_index(int width, int height, int columns, int tile, int& x, int& y) {
+    const int index = blockIdx.x;
+    int row = index / columns, layer = 0;
+    if constexpr (layered) {
+        tile = shutter_tile;
+        const int rows = (height + tile - 1) / tile;
+        layer = row / rows;
+        row -= layer * rows;
+    }
+    x = tile * (index % columns) + threadIdx.x % tile;
+    y = tile * row + threadIdx.x / tile;
+    return x < width && y < height ? (layer * height + y) * width + x : -1;
+}
+
+// A sharp shutter sample stores camera-space z in the unused sweep slot 5.
+// Keep its weighted depth numerator in the state until exposure averaging.
+template <bool analytic, bool with_depth, bool layered = false>
 __global__ void forward_kernel(const float* splats, const int* ids, const int* offsets,
                                float* output, int* last, const float* depths, float* depth_sum,
                                int width, int height, int columns,
                                int tile, float minimum_a) {
+    static_assert(!layered || !analytic);
+    constexpr bool packed_depth = layered && with_depth;
+    constexpr int stride = packed_depth ? 5 : 4;
     const int index = blockIdx.x;
-    const int x = tile * (index % columns) + threadIdx.x % tile;
-    const int y = tile * (index / columns) + threadIdx.x / tile;
-    const bool inside = x < width && y < height;
-    if (!inside)
+    int x, y;
+    const int pixel = pixel_index<layered>(width, height, columns, tile, x, y);
+    if (pixel < 0)
         return;
-    const int pixel = y * width + x;
     float r = 0, g = 0, b = 0, z = 0, t = 1;
     int final_step = -1;
     const int start = offsets[index];
@@ -114,17 +137,21 @@ __global__ void forward_kernel(const float* splats, const int* ids, const int* o
         r = fmaf(w, s[8], r);
         g = fmaf(w, s[9], g);
         b = fmaf(w, s[10], b);
-        if constexpr (with_depth)
+        if constexpr (packed_depth)
+            z = fmaf(w, s[5], z);
+        else if constexpr (with_depth)
             z = fmaf(w, depths[id], z);
         t *= 1 - alpha;
         final_step = j;
     }
-    output[pixel * 4] = r;
-    output[pixel * 4 + 1] = g;
-    output[pixel * 4 + 2] = b;
-    output[pixel * 4 + 3] = t;
+    output[pixel * stride] = r;
+    output[pixel * stride + 1] = g;
+    output[pixel * stride + 2] = b;
+    output[pixel * stride + 3] = t;
     last[pixel] = final_step;
-    if constexpr (with_depth)
+    if constexpr (packed_depth)
+        output[pixel * stride + 4] = z;
+    else if constexpr (with_depth)
         depth_sum[pixel] = z;
 }
 
@@ -136,19 +163,24 @@ __device__ void add_warp(float* cell, float value) {
         atomicAdd(cell, value);
 }
 
-template <bool analytic>
+template <bool analytic, bool packed_depth = false, bool layered = false>
 __global__ void backward_kernel(const float* splats, const int* ids, const int* offsets,
                                 const float* state, const int* last, const float* output_grad,
                                 float* output, float* score, int* observed, int width, int height, int columns,
                                 int tile, float minimum_a) {
+    static_assert(!packed_depth || (layered && !analytic));
+    constexpr int stride = packed_depth ? 5 : 4;
     const int index = blockIdx.x;
-    const int x = tile * (index % columns) + threadIdx.x % tile;
-    const int y = tile * (index / columns) + threadIdx.x / tile;
-    const bool inside = x < width && y < height;
-    const int pixel = inside ? y * width + x : 0;
-    const int end = inside ? last[pixel] : -1;
-    const float4 grad = reinterpret_cast<const float4*>(output_grad)[pixel];
-    float t = state[pixel * 4 + 3];
+    int x, y;
+    const int local = pixel_index<layered>(width, height, columns, tile, x, y);
+    // Padded lanes must still participate in each warp reduction.
+    const int pixel = local >= 0 ? local : 0;
+    const int end = local >= 0 ? last[pixel] : -1;
+    const float* v = output_grad + pixel * stride;
+    // Rows of five floats need not be aligned for a float4 load.
+    const float4 grad = packed_depth ? make_float4(v[0], v[1], v[2], v[3])
+                                     : reinterpret_cast<const float4*>(output_grad)[pixel];
+    float t = state[pixel * stride + 3];
     float suffix = grad.w;
     const int start = offsets[index];
     int warp_end = end;
@@ -163,7 +195,8 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
         bool contributes = false;
         if (active) {
             const float dx = s[0] - x, dy = s[1] - y;
-            const float xx = s[2], xy = s[3], yy = s[4], sx = s[5], sy = s[6];
+            const float xx = s[2], xy = s[3], yy = s[4];
+            const float sx = analytic ? s[5] : 0.f, sy = analytic ? s[6] : 0.f;
             auto f = footprint<analytic, false>(dx, dy, xx, xy, yy, sx, sy, minimum_a);
             const float raw = s[7] * f.value;
             if (raw >= cutoff) {
@@ -171,7 +204,12 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
                 const float alpha = fminf(raw, max_alpha);
                 const float stay = 1 - alpha;
                 t /= stay;
-                const float value = fmaf(grad.x, s[8], fmaf(grad.y, s[9], grad.z * s[10]));
+                float value = fmaf(grad.x, s[8], fmaf(grad.y, s[9], grad.z * s[10]));
+                if constexpr (packed_depth) {
+                    // z contributes to every preceding opacity through the suffix.
+                    value = fmaf(v[4], s[5], value);
+                    derivatives[5] = v[4] * t * alpha;
+                }
                 const float delta = value - suffix;
                 const float d_alpha = t * delta;
                 suffix = fmaf(alpha, delta, suffix);
@@ -223,10 +261,10 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
         if (lane < 8 && sum != 0)
             atomicAdd(out + (lane < 5 ? lane : lane + 2), sum);
         add_warp(out + 10, derivatives[10]);
-        if constexpr (analytic) {
+        if constexpr (analytic || packed_depth)
             add_warp(out + 5, derivatives[5]);
+        if constexpr (analytic)
             add_warp(out + 6, derivatives[6]);
-        }
         if (score != nullptr)
             add_warp(score + id, derivatives[7] * derivatives[7]);
         if (observed != nullptr && (threadIdx.x & 31) == 0)
@@ -445,7 +483,65 @@ __global__ void sampled_diagonal_kernel(const float* splats, const float* projec
         }
     }
 }
+int shutter_layers(const at::Tensor& packed, const at::Tensor& ids, const at::Tensor& offsets,
+                   int height, int width) {
+    TORCH_CHECK(packed.is_cuda() && packed.is_contiguous() && packed.scalar_type() == at::kFloat &&
+                packed.dim() == 2 && packed.size(1) == channels && packed.numel() <= INT_MAX);
+    for (const auto& t : {ids, offsets})
+        TORCH_CHECK(t.device() == packed.device() && t.is_contiguous() && t.scalar_type() == at::kInt &&
+                    t.dim() == 1 && t.numel() <= INT_MAX);
+    const auto pixels = int64_t(height) * width;
+    TORCH_CHECK(height > 0 && width > 0 && pixels <= INT_MAX / 5);
+    const int tiles = ((height + shutter_tile - 1) / shutter_tile) * ((width + shutter_tile - 1) / shutter_tile);
+    const int blocks = offsets.numel() - 1;
+    TORCH_CHECK(blocks > 0 && blocks % tiles == 0 && blocks / tiles <= INT_MAX / 5 / pixels,
+                "Expected one or more complete 8x8 tile grids");
+    return blocks / tiles;
+}
 } // namespace
+
+std::vector<at::Tensor> shutter_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,
+                                        int height, int width, bool with_depth) {
+    const int layers = shutter_layers(packed, ids, offsets, height, width);
+    const c10::cuda::CUDAGuard guard(packed.device());
+    const auto stream = c10::cuda::getCurrentCUDAStream(packed.get_device());
+    auto state = at::empty({layers, height, width, with_depth ? 5 : 4}, packed.options());
+    auto last = at::empty({layers, height, width}, offsets.options());
+    constexpr int tile = shutter_tile;
+    const auto kernel = with_depth ? forward_kernel<false, true, true> : forward_kernel<false, false, true>;
+    kernel<<<offsets.numel() - 1, tile * tile, 0, stream>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(),
+        state.data_ptr<float>(), last.data_ptr<int>(), nullptr, nullptr,
+        width, height, (width + tile - 1) / tile, tile, 0.f);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return {state, last};
+}
+
+at::Tensor shutter_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,
+                            at::Tensor state, at::Tensor last, at::Tensor grad, at::Tensor score,
+                            at::Tensor observed, int height, int width) {
+    const int layers = shutter_layers(packed, ids, offsets, height, width);
+    for (const auto& t : {state, last, grad, score, observed})
+        TORCH_CHECK(t.device() == packed.device() && t.is_contiguous());
+    const bool with_depth = state.size(-1) == 5;
+    TORCH_CHECK(state.sizes() == at::IntArrayRef({layers, height, width, with_depth ? 5 : 4}) &&
+                grad.sizes() == state.sizes() &&
+                last.sizes() == at::IntArrayRef({layers, height, width}));
+    TORCH_CHECK((!score.numel() || score.numel() == packed.size(0)) &&
+                (!observed.numel() || observed.numel() == packed.size(0)));
+    const c10::cuda::CUDAGuard guard(packed.device());
+    const auto stream = c10::cuda::getCurrentCUDAStream(packed.get_device());
+    auto out = at::zeros_like(packed);
+    constexpr int tile = shutter_tile;
+    const auto kernel = with_depth ? backward_kernel<false, true, true> : backward_kernel<false, false, true>;
+    kernel<<<offsets.numel() - 1, tile * tile, 0, stream>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(), state.data_ptr<float>(),
+        last.data_ptr<int>(), grad.data_ptr<float>(), out.data_ptr<float>(),
+        score.numel() ? score.data_ptr<float>() : nullptr, observed.numel() ? observed.data_ptr<int>() : nullptr,
+        width, height, (width + tile - 1) / tile, tile, 0.f);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return out;
+}
 
 std::vector<at::Tensor> raster_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,
         int height, int width, int tile, float minimum_a, bool analytic, std::optional<at::Tensor> depths) {

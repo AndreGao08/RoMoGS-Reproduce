@@ -179,13 +179,24 @@ def main():
     parser.add_argument("--map", required=True, type=Path, help="Frozen online or refined snapshot")
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path, help="New evaluation JSON")
+    parser.add_argument("--pose-transfer", action="store_true",
+                        help="Score all three modes on test views bracketed by training cameras")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
     device = torch.device("cuda")
-    result = evaluate_stage(args.map, load_native_sequence(args.manifest), Metrics(device), device)
+    sequence = load_native_sequence(args.manifest)
+    metrics = Metrics(device)
+    if args.pose_transfer:
+        first, last = sequence.train_ids[0], sequence.train_ids[-1]
+        sequence.test_ids = tuple(i for i in sequence.test_ids if first < i < last)
+        if not sequence.test_ids:
+            parser.error("No test view has two bracketing training cameras")
+    result = evaluate_stage(args.map, sequence, metrics, device)
+    if args.pose_transfer:
+        result["pose_transfer"] = score_transfer(args.map, sequence, metrics, device)
     write_json(args.output, result)
-    print(json.dumps({mode: result[mode]["mean"] for mode in ("native_orb", "test_pose_opt")}, indent=2))
+    print(json.dumps({mode: result[mode]["mean"] for mode in result if mode != "gaussians"}, indent=2))
 
 
 if __name__ == "__main__":

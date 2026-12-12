@@ -23,6 +23,7 @@ class ODEConfig:
     ode_max_segments: int = 8
     ode_radius: float = 3.5
     ode_code_lr: float = 5e-3
+    ode_midpoint: bool = False
 
     def __post_init__(self):
         if self.ode_hidden_dim < 1 or self.ode_cond_dim < 1 or self.ode_quad_points not in (5, 7):
@@ -151,7 +152,7 @@ class ODECameraCompensator:
         indices = [int(cam.cam_idx) for cam in cams]
         initial = torch.stack([self.initial(i, cam.opt_pose) for i, cam in zip(indices, cams)])
         nodes = self.motion(indices, initial)
-        # Node 2 also supplies the midpoint ellipse and depth. Start from raw ORB
+        # Node 2 contains the learned midpoint. Start from the input pose
         # so its learned correction is applied exactly once.
         raw = torch.stack([cam.get_raw_pose().detach() for cam in cams]).to(nodes)
         rotation = raw[:, :3, :3].transpose(1, 2)

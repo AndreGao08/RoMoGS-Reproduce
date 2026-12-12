@@ -66,3 +66,13 @@ def test_offline_report_labels_follow_checkpoint_iterations(steps):
         assert f"| {label} | **Mean** |" in report
         assert f"| {label.capitalize()} center % |" in report
     assert "| online |" not in report and "| refined |" not in report
+
+
+def test_report_distinguishes_historical_and_depth_aware_ode():
+    data = json.loads((pipeline.ROOT / "docs/validation/orb-ode-offline-results.json").read_text())
+    assert "point quadrature" in markdown(data)
+    for scene in data["scenes"].values():
+        scene["training_controls"]["ode_midpoint"] = False
+    report = markdown(data)
+    assert "four independently depth-sorted intervals" in report
+    assert "point quadrature" not in report

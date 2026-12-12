@@ -145,6 +145,34 @@ def project_ode(means, quats, scales, opacities, rotations, centers, intrinsics,
     return _ProjectODE.apply(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias)
 
 
+class _ShutterNodes(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, means, quats, scales, rotations, centers, intrinsics, height, width):
+        inputs = tuple(x.contiguous() for x in (means, quats, scales, rotations, centers, intrinsics))
+        pixels, valid, depth, cov = extension().shutter_nodes_forward(*inputs, height, width)
+        ctx.save_for_backward(*inputs, valid)
+        ctx.settings = height, width
+        ctx.set_materialize_grads(False)
+        ctx.mark_non_differentiable(valid)
+        return pixels, valid, depth, cov
+
+    @staticmethod
+    def backward(ctx, pixels, _valid, depth, cov):
+        grads = [x.contiguous() if x is not None else None for x in (pixels, depth, cov)]
+        values = extension().shutter_nodes_backward(*ctx.saved_tensors, *grads, *ctx.settings)
+        return *values, None, None, None
+
+
+def project_shutter_nodes(means, quats, scales, rotations, centers, intrinsics, height, width):
+    """Project centers, validity, depth and EWA covariance at five independent poses.
+
+    Clipped nodes retain their signed depth for diagnostics and have zero VJP.
+    """
+    if intrinsics.requires_grad:
+        raise ValueError("Shutter projection requires fixed camera intrinsics")
+    return _ShutterNodes.apply(means, quats, scales, rotations, centers, intrinsics, height, width)
+
+
 ODE_TILE_SIZE = 8
 
 

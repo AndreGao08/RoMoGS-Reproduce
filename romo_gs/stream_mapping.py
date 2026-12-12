@@ -9,7 +9,7 @@ import yaml
 
 from .cuda_renderer import extension, project_ode, render_ellipses
 from .frozen_map import save_model
-from .geometry import SH0, se3_exp, so3_exp
+from .geometry import SH0, se3_exp, shutter_ellipse, so3_exp
 from .losses import fused_photometric
 from .mapping_io import ONLINE_DIR, save_motion, write_json
 from .protocol import FRAME_COUNT, TRAIN_IDS
@@ -59,17 +59,6 @@ def world_centers(rays, bases, owners):
     local = torch.cat((rays[:, :2], torch.ones_like(z)), dim=-1) * z
     pose = bases[owners]
     return (pose[:, :, :3] * local[:, None]).sum(-1) + pose[:, :, 3]
-
-
-def shutter_ellipse(cov, opacity, sweep):
-    """Match mass and covariance of an ellipse swept uniformly along a chord."""
-    x, b, y = cov.unbind(-1)
-    u, v = sweep.unbind(-1)
-    xx, xy, yy = x + u*u/12, b + u*v/12, y + v*v/12
-    det = (xx*yy - xy*xy).clamp_min(1e-8)
-    opacity = opacity * ((x*y - b*b).clamp_min(1e-8) / det).sqrt()
-    conic = torch.stack((yy, -xy, xx), -1) / det[:, None]
-    return torch.stack((xx, xy, yy), -1), conic, opacity
 
 
 def midpoint(rotation, center, pose, pivot):

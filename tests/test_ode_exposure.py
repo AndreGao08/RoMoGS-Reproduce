@@ -408,6 +408,7 @@ def test_bidirectional_rk4():
 
 @CUDA
 def test_mapping_sharp_view_and_diagnostics(tmp_path, monkeypatch):
+    from romo_gs.cuda_renderer import project_shutter_nodes
     from romo_gs.exposure_mapping import attach_exposure_integrated_renderer
     from romo_gs.mapping import save_motion
 
@@ -431,16 +432,16 @@ def test_mapping_sharp_view_and_diagnostics(tmp_path, monkeypatch):
     # Check the actual nodes passed to the rasterizer after installing MODP's pose hook.
     projected_frames = []
 
-    def check_nodes(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias):
+    def check_nodes(means, quats, scales, rotations, centers, intrinsics, height, width):
         frame = frames[len(projected_frames) % 2]
         projected_frames.append(frame.cam_idx)
         w2c = frame.get_pose()
         eps = torch.finfo(rotations.dtype).eps
         torch.testing.assert_close(rotations[2], w2c[:3, :3].T, atol=eps, rtol=eps)
         torch.testing.assert_close(centers[2], -(w2c[:3, :3].T @ w2c[:3, 3]), atol=eps, rtol=eps)
-        return project_ode(means, quats, scales, opacities, rotations, centers, intrinsics, height, width, antialias)
+        return project_shutter_nodes(means, quats, scales, rotations, centers, intrinsics, height, width)
 
-    monkeypatch.setattr("romo_gs.exposure_mapping.project_ode", check_nodes)
+    monkeypatch.setattr("romo_gs.shutter.project_shutter_nodes", check_nodes)
     visited = []
     net.motion.register_forward_pre_hook(lambda _, args: visited.append(args[0]))
 

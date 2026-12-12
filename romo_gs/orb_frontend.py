@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 from .protocol import FRAME_COUNT, TEST_IDS, TRAIN_IDS
 
 
-def orb_config(intrinsics, size):
+def orb_config(intrinsics, size, *, fps=None):
     fx, fy, cx, cy = intrinsics
     height, width = size
     return f"""%YAML:1.0
@@ -29,7 +29,7 @@ Camera1.p1: 0.0
 Camera1.p2: 0.0
 Camera.width: {width}
 Camera.height: {height}
-Camera.fps: {int(FPS)}
+Camera.fps: {int(FPS if fps is None else fps)}
 Camera.RGB: 0
 
 ORBextractor.nFeatures: {FEATURES}

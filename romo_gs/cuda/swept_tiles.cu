@@ -48,7 +48,7 @@ __device__ __noinline__ Span row_columns(float row_y, int width, int size, int c
 
 template <bool emit>
 __global__ void intersections(const float* center, const float* speed, const float* depth,
-                              const float* covariance, int points, float exposure, float radius,
+                              const float* covariance, int points, int layer_size, float exposure, float radius,
                               int width, int height, int size, int rows, int columns,
                               int64_t* row_end_or_counts, int64_t* keys, int32_t* ids) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -88,7 +88,10 @@ __global__ void intersections(const float* center, const float* speed, const flo
                                       ry, slope, conditional, y_at_xmax, yy);
         if constexpr (emit) {
             for (int column = span.first; column <= span.last; ++column) {
-                const int64_t tile = row * columns + column;
+                // A high-order layer index gives each shutter interval its own
+                // depth order in the same stable radix sort.
+                const int layer = layer_size == points ? 0 : i / layer_size;
+                const int64_t tile = (layer * rows + row) * columns + column;
                 // The depth is positive, so its IEEE float bits sort in depth order.
                 keys[offset] = (tile << 32) | __float_as_uint(z);
                 ids[offset] = i;
@@ -112,11 +115,14 @@ std::vector<at::Tensor> swept_tile_entries(const at::Tensor& center, const at::T
     TORCH_CHECK(speed.is_contiguous() && depth.is_contiguous() && covariance.is_contiguous());
     TORCH_CHECK(center.dim() == 2 && center.size(1) == 2 && speed.sizes() == center.sizes());
     const int64_t points = center.size(0);
-    TORCH_CHECK(depth.dim() == 1 && depth.size(0) == points);
+    TORCH_CHECK((depth.dim() == 1 || depth.dim() == 2) && depth.numel() == points);
+    const int64_t layers = depth.dim() == 1 ? 1 : depth.size(0);
+    TORCH_CHECK(layers >= 1 && layers <= 16 && depth.scalar_type() == at::kFloat &&
+                speed.scalar_type() == at::kFloat && covariance.scalar_type() == at::kFloat);
     TORCH_CHECK(covariance.dim() == 2 && covariance.size(0) == points && covariance.size(1) == 3);
     TORCH_CHECK(points <= std::numeric_limits<int32_t>::max() && height > 0 && width > 0 && (size == 8 || size == 16));
     const int rows = 1 + (height - 1) / size, columns = 1 + (width - 1) / size;
-    TORCH_CHECK(static_cast<int64_t>(rows) * columns <= std::numeric_limits<int32_t>::max());
+    TORCH_CHECK(layers * rows * columns <= std::numeric_limits<int32_t>::max());
     const c10::cuda::CUDAGuard guard(center.device());
     const auto stream = c10::cuda::getCurrentCUDAStream(center.get_device());
     auto counts = at::empty({points}, center.options().dtype(at::kLong));
@@ -125,7 +131,7 @@ std::vector<at::Tensor> swept_tile_entries(const at::Tensor& center, const at::T
         const int blocks = (points + block_size - 1) / block_size;
         intersections<false><<<blocks, block_size, 0, stream>>>(
             center.data_ptr<float>(), speed.data_ptr<float>(), depth.data_ptr<float>(), covariance.data_ptr<float>(),
-            points, exposure, radius, width, height, size, rows, columns, counts.data_ptr<int64_t>(), nullptr, nullptr);
+            points, points / layers, exposure, radius, width, height, size, rows, columns, counts.data_ptr<int64_t>(), nullptr, nullptr);
         C10_CUDA_KERNEL_LAUNCH_CHECK();
         counts = counts.cumsum(0);
         count = counts[-1].item<int64_t>();
@@ -137,14 +143,14 @@ std::vector<at::Tensor> swept_tile_entries(const at::Tensor& center, const at::T
         const int blocks = (points + block_size - 1) / block_size;
         intersections<true><<<blocks, block_size, 0, stream>>>(
             center.data_ptr<float>(), speed.data_ptr<float>(), depth.data_ptr<float>(), covariance.data_ptr<float>(),
-            points, exposure, radius, width, height, size, rows, columns,
+            points, points / layers, exposure, radius, width, height, size, rows, columns,
             counts.data_ptr<int64_t>(), keys.data_ptr<int64_t>(), ids.data_ptr<int32_t>());
         C10_CUDA_KERNEL_LAUNCH_CHECK();
         // Stable sort carries the 32-bit Gaussian IDs directly. All depth bits
         // are significant, but only the low tile bits can ever be nonzero.
         auto sorted_keys = at::empty_like(keys);
         auto sorted_ids = at::empty_like(ids);
-        const int end_bit = 32 + at::cuda::cub::get_num_bits(rows * columns - 1);
+        const int end_bit = 32 + at::cuda::cub::get_num_bits(layers * rows * columns - 1);
         at::cuda::cub::radix_sort_pairs(
             keys.data_ptr<int64_t>(), sorted_keys.data_ptr<int64_t>(), ids.data_ptr<int32_t>(),
             sorted_ids.data_ptr<int32_t>(), count, false, 0, end_bit);

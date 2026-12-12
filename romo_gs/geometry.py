@@ -95,6 +95,17 @@ def decode(theta, *, native_sh0=False, clamp_scales=True):
     return means, basis, opacity.squeeze(-1).sigmoid(), color
 
 
+def shutter_ellipse(cov, opacity, sweep):
+    """Match mass and covariance of an ellipse swept uniformly along a chord."""
+    x, b, y = cov.unbind(-1)
+    u, v = sweep.unbind(-1)
+    xx, xy, yy = x + u*u/12, b + u*v/12, y + v*v/12
+    det = (xx*yy - xy*xy).clamp_min(1e-8)
+    opacity = opacity * ((x*y - b*b).clamp_min(1e-8) / det).sqrt()
+    conic = torch.stack((yy, -xy, xx), -1) / det[..., None]
+    return torch.stack((xx, xy, yy), -1), conic, opacity
+
+
 def opacity_compensation(cov):
     xx, xy, yy = cov.unbind(-1)
     regularized = (xx * yy - xy.square()).clamp_min(1e-8)

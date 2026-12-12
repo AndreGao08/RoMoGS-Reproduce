@@ -6,8 +6,13 @@ from .protocol import TRAIN_IDS
 from .sequence import project_camera_rotations
 
 
-def llff_truth(path):
-    raw = np.load(path, allow_pickle=False)[:, :15].reshape(34, 3, 5)
+def llff_truth(path, count=34):
+    return llff_cameras(np.load(path, allow_pickle=False), count)
+
+
+def llff_cameras(rows, count):
+    """Convert LLFF down/right/back camera axes to OpenCV right/down/forward."""
+    raw = rows[:, :15].reshape(count, 3, 5)
     truth = np.tile(np.eye(4), (len(raw), 1, 1))
     truth[:, :3, :3] = project_camera_rotations(raw[:, :, [1, 0, 2]] * [1, 1, -1])
     truth[:, :3, 3] = raw[:, :, 3]

@@ -39,15 +39,24 @@ using Optional = std::optional<Tensor>;
 std::vector<Tensor> ode_project_forward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int, bool);
 std::vector<Tensor> ode_project_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
                                          Optional, Optional, Optional, Optional, int, int, bool, Optional);
+std::vector<Tensor> shutter_nodes_forward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
+std::vector<Tensor> shutter_nodes_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
+                                           Optional, Optional, Optional, int, int);
 
 using Tensors = std::vector<Tensor>;
+Tensors shutter_forward(Tensor, Tensor, Tensor, int, int, bool);
+Tensor shutter_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
 void online_adam(const Tensors&, const Tensors&, const Tensors&, const Tensors&,
                  const std::vector<double>&, int64_t, double, double, double);
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("online_adam", &online_adam);
+    module.def("shutter_forward", &shutter_forward);
+    module.def("shutter_backward", &shutter_backward);
     using pybind11::arg;
     module.def("ode_project_forward", &ode_project_forward);
+    module.def("shutter_nodes_forward", &shutter_nodes_forward);
+    module.def("shutter_nodes_backward", &shutter_nodes_backward);
     module.def("ode_project_backward", &ode_project_backward, arg("means"), arg("quats"), arg("scales"),
                arg("opacities"), arg("rotations"), arg("centers"), arg("intrinsics"), arg("valid"), arg("cov"),
                arg("d_pixels"), arg("d_conic"), arg("d_depth"), arg("d_comp_opacity"), arg("height"), arg("width"),

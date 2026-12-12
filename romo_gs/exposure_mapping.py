@@ -6,11 +6,12 @@ import math
 import torch
 import torch.nn.functional as F
 
-from .cuda_renderer import project_ode, rasterize, rasterize_ode
+from .cuda_renderer import rasterize
 from .full_lm import full_lm_step
 from .geometry import Camera, basis_from_quaternion, project_parameters, sh0_rgb
 from .losses import log_response, ssim_map
-from .ode import build_segments, residual_penalty
+from .ode import residual_penalty
+from .shutter import render_ode
 from .render import opacity_score_buffer, tile_lists
 
 
@@ -295,20 +296,16 @@ def attach_exposure_integrated_renderer(
         alpha = []
         for i, camera in enumerate(views):
             exposure = camera.exposure
-            if i in trajectories:
-                nodes, valid, conic, depth, opacity, cov = project_ode(
-                    means, quats, scales, opacities, *trajectories[i], camera.intrinsics, height, width, camera.antialias)
-                proj = (None, conic, None, depth, opacity, colors, cov)
-            else:
-                proj = project_parameters(means, basis, opacities, colors, camera)
             record_score = i == score_index
-            score = opacity_score_buffer(proj, camera, pruning.score_for(means, len(cameras))) if record_score else None
+            score = pruning.score_for(means, len(cameras)) if record_score else None
             options = dict(expected_depth=render_mode == "RGB+ED",
                            observed=pruning.observed if record_score else None)
             if i in trajectories:
-                segments = build_segments(nodes, proj[1], ode_config)
-                rgb = rasterize_ode(proj, segments, valid, camera, ode_config, score, color_transfer, **options)
+                rgb, _ = render_ode(means, quats, scales, opacities, colors, trajectories[i], camera, ode_config,
+                                    color_transfer, score=score, **options)
             else:
+                proj = project_parameters(means, basis, opacities, colors, camera)
+                score = opacity_score_buffer(proj, camera, score)
                 tiles = tile_lists(proj[0], proj[2], proj[3], proj[6], exposure, height, width, 8, compact=True)
                 mode = "analytic" if exposure > 0 else "sharp"
                 rgb = rasterize(proj, tiles, height, width, exposure, mode, 5, score, color_transfer, **options)

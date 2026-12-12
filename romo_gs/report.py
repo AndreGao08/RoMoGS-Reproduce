@@ -182,9 +182,12 @@ def markdown(data, results_filename="results.json"):
         for name, scene in scenes.items():
             controls = scene.get("training_controls", {})
             if controls.get("exposure_model") == "ode":
-                lines.extend(["", f"{name} used Neural ODE exposure integration with "
-                              f"{controls['ode_quad_points']}-point quadrature and up to "
-                              f"{controls['ode_max_segments']} segments per Gaussian."])
+                if controls.get("ode_midpoint", True):  # Historical snapshots predate this flag.
+                    method = (f"{controls['ode_quad_points']}-point quadrature and up to "
+                              f"{controls['ode_max_segments']} segments per Gaussian")
+                else:
+                    method = "five camera poses and four independently depth-sorted intervals"
+                lines.extend(["", f"{name} used Neural ODE exposure integration with {method}."])
     if direct:
         if "at_arrival" in data["equal_weight_scene_means"]["online"]:
             lines.extend(["", "## Predictions at frame arrival", "",

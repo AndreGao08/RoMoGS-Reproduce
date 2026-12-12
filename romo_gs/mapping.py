@@ -115,11 +115,14 @@ def add_training_arguments(parser):
     ode.add_argument("--ode-code-lr", type=float, default=defaults.ode_code_lr,
                         help="Per-frame ODE condition code learning rate")
     ode.add_argument("--ode-reg-weight", type=float, default=defaults.ode_reg_weight)
+    ode.add_argument("--ode-midpoint", action="store_true",
+                     help="Reproduce the original fixed-depth ODE quadrature for comparison")
+    ode.add_argument("--ode-radius", type=float, default=defaults.ode_radius)
+    ode = parser.add_argument_group("Historical ODE quadrature (--ode-midpoint only)")
     ode.add_argument("--ode-quad-points", type=int, choices=(5, 7), default=defaults.ode_quad_points)
     ode.add_argument("--ode-b-thresh", type=float, default=defaults.ode_b_thresh,
                         help="Maximum midpoint deviation in midpoint ellipse standard deviations before splitting")
     ode.add_argument("--ode-max-segments", type=int, default=defaults.ode_max_segments)
-    ode.add_argument("--ode-radius", type=float, default=defaults.ode_radius)
 
 
 def main(argv=None):
