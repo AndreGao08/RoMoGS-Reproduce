@@ -1,10 +1,10 @@
 # Native ORB-SLAM3 + RoMo-GS
 
-A moving camera sweeps each projected Gaussian across the image. **Online mapping approximates the sweep with one mass-preserving ellipse. Offline bundle adjustment integrates the same sweep along a line.** Both stages share a camera midpoint and one six-dimensional shutter motion per training frame. Zero exposure gives a sharp view.
+A moving camera sweeps each projected Gaussian across the image. **Online mapping approximates the sweep with one mass-preserving ellipse. Offline bundle adjustment integrates the same sweep along a line.** Both stages share a camera midpoint and one six-dimensional shutter motion per training frame. The current image supplies an initial blur direction. Offline refinement aligns coarse features first, then recovers detail at full resolution. Zero exposure gives a sharp view.
 
 ![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
 
-[中文流程图解与渲染示例](docs/pipeline.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/relative-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+[中文流程图解与渲染示例](docs/pipeline.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [52-step evaluation](docs/validation/shutter52-results.md) · [56-step evaluation](docs/validation/shutter56-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
 
 ## Quick start
 
@@ -33,6 +33,12 @@ scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-
 # Or collect, refine and score both snapshots in one command.
 scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 10000
 
+# Run a second live capture with four additional updates per training frame.
+scripts/run_orb_romo.sh --stream --steps 56 --output outputs/my-56-run --refine-steps 10000
+
+# Compare 52 and 56 updates with exactly the same ORB inputs. Replay excludes tracking.
+scripts/run_orb_romo.sh --stream --captures outputs/my-live-run --steps 56 --output outputs/my-replay
+
 # Optional diagnostic in the configured environment. Writes one small JSON file.
 python -m scripts.validate_shutter outputs/my-paired-run
 ```
@@ -45,24 +51,31 @@ Use `--no-eval` to skip both at-arrival predictions and post-run scores. A later
 
 ## Direct ORB results
 
-[Latest paired run](docs/validation/relative-results.md) · [Fixed-packet comparisons](docs/validation/stream-optimization.json) · [Earlier 46-step run](docs/validation/stream-results.md) · [40-step run](docs/validation/anchor-results.md) · [First direct baseline](docs/validation/direct-orb-results.md)
+[Default, 52 steps](docs/validation/shutter52-results.md) · [56 steps](docs/validation/shutter56-results.md) · [Fixed-packet comparisons](docs/validation/shutter-initialization.json) · [Previous initialization](docs/validation/relative-results.md)
 
-The live 52-step run on an RTX 4090 D and i9-14900KF took 12.815 s for 170 inputs and 142 mapped frames at 600 × 400. Throughput was **13.27 input FPS and 11.08 mapped FPS**. Every scene exceeded 10 mapped FPS (10.74–11.51). The pooled P95 completion interval was 111.9 ms. Timing includes tracking, loading, GPU-synchronized mapping and rendering at test-frame arrival. It excludes 2.67–2.84 s of per-scene setup, final export, BA and scoring.
+We ran each budget live on an RTX 4090 D and i9-14900KF at 600 × 400. Each run processed 170 inputs, including 142 mapped frames. Tracking, loading, synchronized mapping and test-frame rendering are timed. Setup, final export, BA and scoring are excluded. The P95 measures the interval between consecutive completions. Each sequence is only 34 frames long.
 
-**At frame arrival** the map rendered 19.510 dB PSNR, 0.592 SSIM and 0.334 LPIPS at the direct ORB pose. These predictions used only previous training frames. Tracking saw the current image. Ground-truth pixels were read for scoring after mapping. In two fixed-packet replays, propagating the previous training camera's correction to a new view improved mean PSNR by 0.88 dB in each run. This optional inference path uses `mapper.sharp(view, transfer=True)`. The live benchmark keeps the original pose.
+| Updates / frame | Input FPS | Mapped FPS | Scene range, mapped FPS | P95 ms | At-arrival PSNR / SSIM / LPIPS |
+|---|---:|---:|---|---:|---|
+| **52** | 13.16 | **10.99** | 10.56–11.36 | 115.1 | 18.877 / 0.564 / 0.333 |
+| 56 | 12.15 | 10.15 | 9.95–10.47 | 120.9 | 19.596 / 0.594 / 0.302 |
 
-The following scores evaluate **end-of-stage maps**, which also saw later training views.
+**At arrival** the mapper renders at the original ORB camera from the preceding training frames. The tracker has seen the current image. Scores are computed after mapping. The default 52 updates kept all five scenes above 10 mapped FPS. Of the 142 mapping intervals, 21 exceeded 100 ms.
 
-| Five-scene PSNR in dB | Original ORB | Transferred correction | Fitted to test RGB | Cumulative s / scene |
-|---|---:|---:|---:|---:|
-| Online | 20.518 | 22.552 | 24.257 | 2.56 |
-| Offline, 10,000 BA steps | 21.008 | 23.470 | 27.071 | 130.25 |
+**After the sequence** we freeze the online map and refine a copy for 10,000 steps of global photometric BA. Each online and offline pair shares the same tracking data. The two budgets used independent live captures. [Replaying each capture with the other budget](docs/stream-method.zh.md) showed that four extra updates changed at-arrival PSNR by less than 0.02 dB and improved fitted PSNR by 0.09 and 0.15 dB.
 
-Frame 0 lacks a direct pose in every scene. The report averages frames 8, 16, 24 and 32 within each scene and weights scenes equally. Transfer interpolates two training camera corrections, including one from a later frame. Fitting and scoring on the same test RGB measures map quality after alignment. We use the [published RoMo-GS and BAD-Gaussians results](https://arxiv.org/html/2610.24605v1#S4.T1) as online and offline references, respectively. Camera protocols and test coverage differ. Historical runs below used full-sequence trajectories and 24 test views.
+| Updates / frame | Frozen map | Native ORB dB | Transferred correction dB | Fitted to test RGB dB | Cumulative s / scene |
+|---|---|---:|---:|---:|---:|
+| 52 | Online | 19.895 | 21.982 | 24.200 | 2.58 |
+| 52 | Offline | 20.121 | 23.535 | 27.086 | 137.99 |
+| 56 | Online | 20.702 | 23.177 | 25.153 | 2.80 |
+| 56 | Offline | 20.948 | 24.039 | 28.321 | 124.72 |
 
-The offline fitted average fell by 0.36 dB from the previous live run. Tanabata fell from 22.758 to 20.470 dB. Repeating that scene with the previous ORB packets and the new mapper yielded 22.992 dB after BA. This separate [fixed-input test](docs/validation/stream-optimization.json) is excluded from the live average.
+Frame 0 lacks a direct pose in every scene. We average frames 8, 16, 24 and 32 within each scene and weight scenes equally. Transfer uses the corrections of both neighboring training cameras, including a later one. The last quality column uses the same sharp test image to align the camera and score it. The [published RoMo-GS and BAD-Gaussians results](https://arxiv.org/html/2610.24605v1#S4.T1) are online and offline references. Differences in test coverage and camera handling limit direct comparison.
 
-For the frozen online map, modeling the shutter raises training-view PSNR against blurred RGB from 25.010 to 29.042 dB. On the frozen offline map, the integral scores 36.532 dB, compared with 34.268 dB for the ellipse. These [training-view diagnostics](docs/validation/relative-shutter.json) measure how well each observation model explains its training inputs.
+On the [default frozen online map](docs/validation/shutter52-train.json), modeling the shutter raises PSNR against blurred training RGB from 24.001 to 28.735 dB. The frozen offline map scores 36.768 dB with the integral and 34.242 dB with the ellipse. [The second capture](docs/validation/shutter56-train.json) uses the same diagnostic.
+
+Earlier stream runs used [46](docs/validation/stream-results.md) or [40 updates](docs/validation/anchor-results.md). The historical MODP and ODE results below use full-sequence trajectories and cover 24 test views.
 
 <details>
 <summary>Historical MODP and ODE baselines, results and reproduction commands</summary>

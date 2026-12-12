@@ -1,0 +1,1686 @@
+{
+  "seed": 7,
+  "dataset": "Deblur-NeRF synthetic, 600 x 400, all five scenes, physical test frames 8/16/24/32.",
+  "scoring": "Scenes weighted equally. ORB saw all inputs. Only at_arrival uses the prefix map. Pose transfer uses a later training correction. Test pose optimization fits to the same sharp RGB used for scoring.",
+  "paired_52": {
+    "reference": "relative-results.json",
+    "reference_sha256": "a94eeb5fff7f2fbfe5e66bb79ef7e73d66598ba6e89e892620ba0e83495f189d",
+    "identity": "Every input sequence.json and landmark file matched byte-for-byte. Per scene digest covers the sorted map of input basename to SHA256 encoded by json.dumps(sort_keys=True).",
+    "sha256": {
+      "blurcozy2room": "063661fff2d6c6bf3d68353e550907f70b82f7634fd7f1f862c74072eddd278b",
+      "blurfactory": "747734d61b0bbd6910d2b9a5eaea340b62fbd8646727fc1c2c74c7890547903d",
+      "blurpool": "afa4df8dd800afe35d0100963f24af2f15d71e835b735f42a0b8a8cf173193d0",
+      "blurtanabata": "42df354ba6c3cff7224578e39951f39bbf7e60ca0756313aa35b935a953d751e",
+      "blurwine": "05aefae73f631512bbe523c2a14ed8e0d88e46b879804d41b132f6658db55572"
+    },
+    "old": "Inter-frame finite difference with first-frame perturbation. Original live timing includes tracking.",
+    "new": "Minor structure-tensor direction of the residual to a 5x5 box mean. 8 px seed. Replay timing excludes tracking.",
+    "reference_mean": {
+      "at_arrival": {
+        "psnr": 19.51008596420288,
+        "ssim": 0.5917718499898911,
+        "lpips": 0.3335893746465445
+      },
+      "native_orb": {
+        "psnr": 20.51765842437744,
+        "ssim": 0.625965242087841,
+        "lpips": 0.29268280826508997
+      },
+      "pose_transfer": {
+        "psnr": 22.552412891387938,
+        "ssim": 0.7000805184245109,
+        "lpips": 0.2694790277630091
+      },
+      "test_pose_opt": {
+        "psnr": 24.256843090057373,
+        "ssim": 0.7568210497498512,
+        "lpips": 0.2523649033159018
+      }
+    },
+    "replay": {
+      "steps": 52,
+      "source": "replay",
+      "mean": {
+        "at_arrival": {
+          "psnr": 19.385251331329346,
+          "ssim": 0.5884336486458779,
+          "lpips": 0.31538792699575424
+        },
+        "native_orb": {
+          "psnr": 20.55953993797302,
+          "ssim": 0.6282816663384437,
+          "lpips": 0.26768111251294613
+        },
+        "pose_transfer": {
+          "psnr": 22.768319511413573,
+          "ssim": 0.7094349920749664,
+          "lpips": 0.2449356134980917
+        },
+        "test_pose_opt": {
+          "psnr": 24.584100103378297,
+          "ssim": 0.7669456705451012,
+          "lpips": 0.2273127507418394
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "mapped_frames": 28,
+          "seconds": 2.2998690680251457,
+          "mapped_fps": 12.174606106617658,
+          "input_fps": 14.783450272321442,
+          "p95_ms": 90.60407817596568,
+          "at_arrival": {
+            "psnr": 23.41654062271118,
+            "ssim": 0.770221933722496,
+            "lpips": 0.12878791615366936
+          },
+          "initial_center_rmse_pct": 5.7432082118115115,
+          "native_orb": {
+            "psnr": 23.969072818756104,
+            "ssim": 0.7782114595174789,
+            "lpips": 0.09079067222774029
+          },
+          "pose_transfer": {
+            "psnr": 27.220670700073242,
+            "ssim": 0.8930798172950745,
+            "lpips": 0.07531069405376911
+          },
+          "test_pose_opt": {
+            "psnr": 29.67464542388916,
+            "ssim": 0.9270709306001663,
+            "lpips": 0.07016298733651638
+          }
+        },
+        "blurfactory": {
+          "mapped_frames": 27,
+          "seconds": 2.1954311819863506,
+          "mapped_fps": 12.298267520993907,
+          "input_fps": 15.486707248658995,
+          "p95_ms": 92.21542861778289,
+          "at_arrival": {
+            "psnr": 19.170875549316406,
+            "ssim": 0.5404710248112679,
+            "lpips": 0.4109219163656235
+          },
+          "initial_center_rmse_pct": 4.269333615021374,
+          "native_orb": {
+            "psnr": 19.99152421951294,
+            "ssim": 0.5906109511852264,
+            "lpips": 0.34180623292922974
+          },
+          "pose_transfer": {
+            "psnr": 19.967278003692627,
+            "ssim": 0.5939266085624695,
+            "lpips": 0.34312690794467926
+          },
+          "test_pose_opt": {
+            "psnr": 20.573715686798096,
+            "ssim": 0.627312034368515,
+            "lpips": 0.3387625589966774
+          }
+        },
+        "blurpool": {
+          "mapped_frames": 29,
+          "seconds": 2.2090199099620804,
+          "mapped_fps": 13.127993943928649,
+          "input_fps": 15.391441175640484,
+          "p95_ms": 84.06053907528985,
+          "at_arrival": {
+            "psnr": 19.391849517822266,
+            "ssim": 0.533637523651123,
+            "lpips": 0.3673110902309418
+          },
+          "initial_center_rmse_pct": 11.056934896207995,
+          "native_orb": {
+            "psnr": 20.73930025100708,
+            "ssim": 0.5610520094633102,
+            "lpips": 0.33360685035586357
+          },
+          "pose_transfer": {
+            "psnr": 25.614006996154785,
+            "ssim": 0.718899093568325,
+            "lpips": 0.2656390853226185
+          },
+          "test_pose_opt": {
+            "psnr": 29.32922649383545,
+            "ssim": 0.8438519686460495,
+            "lpips": 0.20141007378697395
+          }
+        },
+        "blurtanabata": {
+          "mapped_frames": 29,
+          "seconds": 2.1984294949797913,
+          "mapped_fps": 13.191234954872446,
+          "input_fps": 15.465585809160798,
+          "p95_ms": 83.09583457012195,
+          "at_arrival": {
+            "psnr": 16.101792812347412,
+            "ssim": 0.4551035463809967,
+            "lpips": 0.3942650705575943
+          },
+          "initial_center_rmse_pct": 10.929247841368884,
+          "native_orb": {
+            "psnr": 16.262916803359985,
+            "ssim": 0.46474140137434006,
+            "lpips": 0.37165381014347076
+          },
+          "pose_transfer": {
+            "psnr": 18.10327672958374,
+            "ssim": 0.5539791211485863,
+            "lpips": 0.34698525816202164
+          },
+          "test_pose_opt": {
+            "psnr": 18.89998173713684,
+            "ssim": 0.6050202175974846,
+            "lpips": 0.33828072994947433
+          }
+        },
+        "blurwine": {
+          "mapped_frames": 29,
+          "seconds": 2.205082382017281,
+          "mapped_fps": 13.151436080800691,
+          "input_fps": 15.418925060249085,
+          "p95_ms": 80.00244729046244,
+          "at_arrival": {
+            "psnr": 18.845198154449463,
+            "ssim": 0.6427342146635056,
+            "lpips": 0.2756536416709423
+          },
+          "initial_center_rmse_pct": 0.9266633678082243,
+          "native_orb": {
+            "psnr": 21.834885597229004,
+            "ssim": 0.7467925101518631,
+            "lpips": 0.20054799690842628
+          },
+          "pose_transfer": {
+            "psnr": 22.936365127563477,
+            "ssim": 0.7872903198003769,
+            "lpips": 0.19361612200737
+          },
+          "test_pose_opt": {
+            "psnr": 24.442931175231934,
+            "ssim": 0.8314732015132904,
+            "lpips": 0.18794740363955498
+          }
+        }
+      },
+      "throughput": {
+        "seconds": 11.107832036970649,
+        "mapped_frames": 142,
+        "inputs": 170,
+        "input_fps": 15.304516618020699,
+        "mapped_fps": 12.783772704464347,
+        "p95_ms": 86.97129728388971,
+        "train_p95_ms": 87.5420934142312,
+        "train_over_100ms": 1,
+        "median_after_test_ms": 79.03196450206451
+      }
+    }
+  },
+  "live_note": "Independent ORB captures with no trajectory completion. Differences between these live measurements include tracker variation. P95 is the interval between completed inputs. Training intervals alone are also listed.",
+  "live_52": {
+    "steps": 52,
+    "source": "live",
+    "mean": {
+      "at_arrival": {
+        "psnr": 18.87696466445923,
+        "ssim": 0.5642708733677864,
+        "lpips": 0.3326684542000294
+      },
+      "native_orb": {
+        "psnr": 19.894892024993897,
+        "ssim": 0.5954944893717766,
+        "lpips": 0.29291317500174047
+      },
+      "pose_transfer": {
+        "psnr": 21.981659507751466,
+        "ssim": 0.6836307585239411,
+        "lpips": 0.2666165169328451
+      },
+      "test_pose_opt": {
+        "psnr": 24.199614477157592,
+        "ssim": 0.7560280293226243,
+        "lpips": 0.2414265651255846
+      }
+    },
+    "scenes": {
+      "blurcozy2room": {
+        "mapped_frames": 28,
+        "seconds": 2.599402804975398,
+        "mapped_fps": 10.771704926380199,
+        "input_fps": 13.079927410604526,
+        "p95_ms": 120.34050470101641,
+        "at_arrival": {
+          "psnr": 24.25212335586548,
+          "ssim": 0.794245034456253,
+          "lpips": 0.12604234367609024
+        },
+        "initial_center_rmse_pct": 5.66965146574966,
+        "native_orb": {
+          "psnr": 25.15315008163452,
+          "ssim": 0.8041074424982071,
+          "lpips": 0.08967515639960766
+        },
+        "pose_transfer": {
+          "psnr": 26.790093898773193,
+          "ssim": 0.8874261379241943,
+          "lpips": 0.07753268443048
+        },
+        "test_pose_opt": {
+          "psnr": 29.609790325164795,
+          "ssim": 0.9267629086971283,
+          "lpips": 0.07063372246921062
+        }
+      },
+      "blurfactory": {
+        "mapped_frames": 27,
+        "seconds": 2.55581309000263,
+        "mapped_fps": 10.564152795685157,
+        "input_fps": 13.303007224196122,
+        "p95_ms": 114.04253309010528,
+        "at_arrival": {
+          "psnr": 17.383888721466064,
+          "ssim": 0.47486381977796555,
+          "lpips": 0.4221210181713104
+        },
+        "initial_center_rmse_pct": 6.059747590017762,
+        "native_orb": {
+          "psnr": 18.42770528793335,
+          "ssim": 0.5045444816350937,
+          "lpips": 0.3836730122566223
+        },
+        "pose_transfer": {
+          "psnr": 18.768781661987305,
+          "ssim": 0.5473203584551811,
+          "lpips": 0.3787362575531006
+        },
+        "test_pose_opt": {
+          "psnr": 20.22071599960327,
+          "ssim": 0.5982116758823395,
+          "lpips": 0.3724171221256256
+        }
+      },
+      "blurpool": {
+        "mapped_frames": 29,
+        "seconds": 2.553638059995137,
+        "mapped_fps": 11.356347030657597,
+        "input_fps": 13.314337898012354,
+        "p95_ms": 106.7100345477229,
+        "at_arrival": {
+          "psnr": 19.190285205841064,
+          "ssim": 0.5276350453495979,
+          "lpips": 0.37839754670858383
+        },
+        "initial_center_rmse_pct": 11.430826931505187,
+        "native_orb": {
+          "psnr": 20.590818881988525,
+          "ssim": 0.5659079253673553,
+          "lpips": 0.34080296009778976
+        },
+        "pose_transfer": {
+          "psnr": 24.708067893981934,
+          "ssim": 0.689920999109745,
+          "lpips": 0.26760903745889664
+        },
+        "test_pose_opt": {
+          "psnr": 28.919864177703857,
+          "ssim": 0.8341658264398575,
+          "lpips": 0.2126258909702301
+        }
+      },
+      "blurtanabata": {
+        "mapped_frames": 29,
+        "seconds": 2.6028257649741136,
+        "mapped_fps": 11.141736949990742,
+        "input_fps": 13.062726079299491,
+        "p95_ms": 112.41898410953581,
+        "at_arrival": {
+          "psnr": 14.94579029083252,
+          "ssim": 0.40869467705488205,
+          "lpips": 0.457316629588604
+        },
+        "initial_center_rmse_pct": 14.212515736094677,
+        "native_orb": {
+          "psnr": 14.438169002532959,
+          "ssim": 0.3911169245839119,
+          "lpips": 0.44489143788814545
+        },
+        "pose_transfer": {
+          "psnr": 16.16771650314331,
+          "ssim": 0.4852045327425003,
+          "lpips": 0.4155040308833122
+        },
+        "test_pose_opt": {
+          "psnr": 17.94577431678772,
+          "ssim": 0.590811163187027,
+          "lpips": 0.3614606484770775
+        }
+      },
+      "blurwine": {
+        "mapped_frames": 29,
+        "seconds": 2.6096368489670567,
+        "mapped_fps": 11.11265730765518,
+        "input_fps": 13.028632705526762,
+        "p95_ms": 122.91372760082594,
+        "at_arrival": {
+          "psnr": 18.612735748291016,
+          "ssim": 0.6159157902002335,
+          "lpips": 0.2794647328555584
+        },
+        "initial_center_rmse_pct": 0.7688383638983597,
+        "native_orb": {
+          "psnr": 20.864616870880127,
+          "ssim": 0.7117956727743149,
+          "lpips": 0.2055233083665371
+        },
+        "pose_transfer": {
+          "psnr": 23.473637580871582,
+          "ssim": 0.8082817643880844,
+          "lpips": 0.19370057433843613
+        },
+        "test_pose_opt": {
+          "psnr": 24.30192756652832,
+          "ssim": 0.8301885724067688,
+          "lpips": 0.1899954415857792
+        }
+      }
+    },
+    "throughput": {
+      "seconds": 12.921316568914335,
+      "mapped_frames": 142,
+      "inputs": 170,
+      "input_fps": 13.156554062685858,
+      "mapped_fps": 10.989592217067012,
+      "p95_ms": 115.06679891608654,
+      "train_p95_ms": 119.78763325023459,
+      "train_over_100ms": 21,
+      "median_after_test_ms": 107.01122050522827
+    }
+  },
+  "live_56": {
+    "steps": 56,
+    "source": "live",
+    "mean": {
+      "at_arrival": {
+        "psnr": 19.596398067474365,
+        "ssim": 0.593654365837574,
+        "lpips": 0.3016198296099901
+      },
+      "native_orb": {
+        "psnr": 20.702023220062255,
+        "ssim": 0.629022192955017,
+        "lpips": 0.25382754430174825
+      },
+      "pose_transfer": {
+        "psnr": 23.17721266746521,
+        "ssim": 0.7264167711138725,
+        "lpips": 0.22785593364387752
+      },
+      "test_pose_opt": {
+        "psnr": 25.152648735046387,
+        "ssim": 0.7922075629234314,
+        "lpips": 0.21110188569873573
+      }
+    },
+    "scenes": {
+      "blurcozy2room": {
+        "mapped_frames": 28,
+        "seconds": 2.8141112480079755,
+        "mapped_fps": 9.94985540099751,
+        "input_fps": 12.081967272639835,
+        "p95_ms": 118.91313435917252,
+        "at_arrival": {
+          "psnr": 24.300786018371582,
+          "ssim": 0.7894857674837112,
+          "lpips": 0.1216841097921133
+        },
+        "initial_center_rmse_pct": 5.5714015848085925,
+        "native_orb": {
+          "psnr": 25.25310182571411,
+          "ssim": 0.7993194907903671,
+          "lpips": 0.08311181887984276
+        },
+        "pose_transfer": {
+          "psnr": 27.45170831680298,
+          "ssim": 0.8954623937606812,
+          "lpips": 0.06969254929572344
+        },
+        "test_pose_opt": {
+          "psnr": 29.620749473571777,
+          "ssim": 0.9295644760131836,
+          "lpips": 0.06472862791270018
+        }
+      },
+      "blurfactory": {
+        "mapped_frames": 27,
+        "seconds": 2.6605822650017217,
+        "mapped_fps": 10.148154543149422,
+        "input_fps": 12.779157572854826,
+        "p95_ms": 115.02649335598107,
+        "at_arrival": {
+          "psnr": 18.90101909637451,
+          "ssim": 0.5252717658877373,
+          "lpips": 0.4136205315589905
+        },
+        "initial_center_rmse_pct": 4.2219268768614135,
+        "native_orb": {
+          "psnr": 17.572384357452393,
+          "ssim": 0.47143369913101196,
+          "lpips": 0.36208001524209976
+        },
+        "pose_transfer": {
+          "psnr": 19.808273315429688,
+          "ssim": 0.5879315435886383,
+          "lpips": 0.34261254966259
+        },
+        "test_pose_opt": {
+          "psnr": 20.56145429611206,
+          "ssim": 0.6245482265949249,
+          "lpips": 0.3380882143974304
+        }
+      },
+      "blurpool": {
+        "mapped_frames": 29,
+        "seconds": 2.7693444000324234,
+        "mapped_fps": 10.471792529546152,
+        "input_fps": 12.277274000157556,
+        "p95_ms": 119.43069620174352,
+        "at_arrival": {
+          "psnr": 19.35621929168701,
+          "ssim": 0.5442987605929375,
+          "lpips": 0.35739564150571823
+        },
+        "initial_center_rmse_pct": 10.521351648150777,
+        "native_orb": {
+          "psnr": 21.254539012908936,
+          "ssim": 0.5897615775465965,
+          "lpips": 0.30600081756711006
+        },
+        "pose_transfer": {
+          "psnr": 25.76968002319336,
+          "ssim": 0.7241905704140663,
+          "lpips": 0.24156278371810913
+        },
+        "test_pose_opt": {
+          "psnr": 29.8117618560791,
+          "ssim": 0.8555604219436646,
+          "lpips": 0.1864396072924137
+        }
+      },
+      "blurtanabata": {
+        "mapped_frames": 29,
+        "seconds": 2.8847962130093947,
+        "mapped_fps": 10.052703157755275,
+        "input_fps": 11.785927840126874,
+        "p95_ms": 120.76264169008937,
+        "at_arrival": {
+          "psnr": 16.679412364959717,
+          "ssim": 0.48052289336919785,
+          "lpips": 0.3489803150296211
+        },
+        "initial_center_rmse_pct": 8.550154693126244,
+        "native_orb": {
+          "psnr": 17.379023551940918,
+          "ssim": 0.5248496010899544,
+          "lpips": 0.3241463378071785
+        },
+        "pose_transfer": {
+          "psnr": 19.10539174079895,
+          "ssim": 0.6074530929327011,
+          "lpips": 0.29900331795215607
+        },
+        "test_pose_opt": {
+          "psnr": 21.33680295944214,
+          "ssim": 0.7177769094705582,
+          "lpips": 0.282211109995842
+        }
+      },
+      "blurwine": {
+        "mapped_frames": 29,
+        "seconds": 2.8617498929961585,
+        "mapped_fps": 10.133659853006215,
+        "input_fps": 11.880842586283148,
+        "p95_ms": 118.89077700325286,
+        "at_arrival": {
+          "psnr": 18.744553565979004,
+          "ssim": 0.6286926418542862,
+          "lpips": 0.26641855016350746
+        },
+        "initial_center_rmse_pct": 0.8176352995896082,
+        "native_orb": {
+          "psnr": 22.051067352294922,
+          "ssim": 0.7597465962171555,
+          "lpips": 0.1937987320125103
+        },
+        "pose_transfer": {
+          "psnr": 23.751009941101074,
+          "ssim": 0.8170462548732758,
+          "lpips": 0.18640846759080887
+        },
+        "test_pose_opt": {
+          "psnr": 24.432475090026855,
+          "ssim": 0.8335877805948257,
+          "lpips": 0.18404186889529228
+        }
+      }
+    },
+    "throughput": {
+      "seconds": 13.990584019047674,
+      "mapped_frames": 142,
+      "inputs": 170,
+      "input_fps": 12.151029561635966,
+      "mapped_fps": 10.149683516190041,
+      "p95_ms": 120.94728608790318,
+      "train_p95_ms": 121.65386630804278,
+      "train_over_100ms": 36,
+      "median_after_test_ms": 114.78602350689471
+    }
+  },
+  "budget_check": {
+    "live_52": {
+      "sha256": {
+        "blurcozy2room": "a72b08bd5d37f1c2cdb8a3bfb0b9bb15e401815e25eb2811fa8904380a862ae7",
+        "blurfactory": "b8fd83ab358b5ea18b770c66835f6765638f584551a2f77a2a5342a4697ce19d",
+        "blurpool": "ca8641f071e3b17fb9efd1af677676be2565d63376597523a83e46fcf43886cb",
+        "blurtanabata": "49426da33d8cf01c75604e68d82495d13dd99397db2d20af0ca4d964d2493a44",
+        "blurwine": "a943d8bd6a8620d1ac4c60cc5c7327132f704226edd1cbfc645e54b6c157ed2d"
+      },
+      "replay": {
+        "steps": 56,
+        "source": "replay",
+        "mean": {
+          "at_arrival": {
+            "psnr": 18.877021980285644,
+            "ssim": 0.5637106344103813,
+            "lpips": 0.3250192869454622
+          },
+          "native_orb": {
+            "psnr": 19.862479066848756,
+            "ssim": 0.5971877768635749,
+            "lpips": 0.28677904680371286
+          },
+          "pose_transfer": {
+            "psnr": 22.1674485206604,
+            "ssim": 0.6896591022610664,
+            "lpips": 0.2581475131213665
+          },
+          "test_pose_opt": {
+            "psnr": 24.290964889526368,
+            "ssim": 0.7612798482179641,
+            "lpips": 0.23396886680275203
+          }
+        },
+        "scenes": {
+          "blurcozy2room": {
+            "mapped_frames": 28,
+            "seconds": 2.4066062339697964,
+            "mapped_fps": 11.634641182580518,
+            "input_fps": 14.127778578847773,
+            "p95_ms": 97.80039968027268,
+            "at_arrival": {
+              "psnr": 24.25682544708252,
+              "ssim": 0.7905302345752716,
+              "lpips": 0.12266228161752224
+            },
+            "initial_center_rmse_pct": 5.66965146574966,
+            "native_orb": {
+              "psnr": 25.009596824645996,
+              "ssim": 0.7943818122148514,
+              "lpips": 0.08467040210962296
+            },
+            "pose_transfer": {
+              "psnr": 27.45246648788452,
+              "ssim": 0.8926862180233002,
+              "lpips": 0.0709342248737812
+            },
+            "test_pose_opt": {
+              "psnr": 29.554153442382812,
+              "ssim": 0.9278167635202408,
+              "lpips": 0.0652557360008359
+            }
+          },
+          "blurfactory": {
+            "mapped_frames": 27,
+            "seconds": 2.434197716997005,
+            "mapped_fps": 11.091950260026154,
+            "input_fps": 13.967641068181083,
+            "p95_ms": 102.16487337020226,
+            "at_arrival": {
+              "psnr": 17.279268741607666,
+              "ssim": 0.4704025313258171,
+              "lpips": 0.4117636904120445
+            },
+            "initial_center_rmse_pct": 6.059747590017762,
+            "native_orb": {
+              "psnr": 18.188252925872803,
+              "ssim": 0.5071475803852081,
+              "lpips": 0.37513601034879684
+            },
+            "pose_transfer": {
+              "psnr": 18.338361740112305,
+              "ssim": 0.5421770587563515,
+              "lpips": 0.3684641495347023
+            },
+            "test_pose_opt": {
+              "psnr": 20.04564619064331,
+              "ssim": 0.6012299060821533,
+              "lpips": 0.3632815182209015
+            }
+          },
+          "blurpool": {
+            "mapped_frames": 29,
+            "seconds": 2.4065300169750117,
+            "mapped_fps": 12.050545721616537,
+            "input_fps": 14.128226018446975,
+            "p95_ms": 88.36390308279078,
+            "at_arrival": {
+              "psnr": 19.25675344467163,
+              "ssim": 0.5301687195897102,
+              "lpips": 0.37476810067892075
+            },
+            "initial_center_rmse_pct": 11.430826931505187,
+            "native_orb": {
+              "psnr": 20.63286828994751,
+              "ssim": 0.5690578669309616,
+              "lpips": 0.3349017947912216
+            },
+            "pose_transfer": {
+              "psnr": 25.27673578262329,
+              "ssim": 0.7098245397210121,
+              "lpips": 0.2567817158997059
+            },
+            "test_pose_opt": {
+              "psnr": 29.32585859298706,
+              "ssim": 0.8447427600622177,
+              "lpips": 0.20171857997775078
+            }
+          },
+          "blurtanabata": {
+            "mapped_frames": 29,
+            "seconds": 2.4704781899927184,
+            "mapped_fps": 11.73861810133425,
+            "input_fps": 13.762517773978088,
+            "p95_ms": 100.56121388042811,
+            "at_arrival": {
+              "psnr": 15.002059936523438,
+              "ssim": 0.41130516678094864,
+              "lpips": 0.44730809330940247
+            },
+            "initial_center_rmse_pct": 14.212515736094677,
+            "native_orb": {
+              "psnr": 14.440058946609497,
+              "ssim": 0.3940976485610008,
+              "lpips": 0.4382813796401024
+            },
+            "pose_transfer": {
+              "psnr": 16.21737289428711,
+              "ssim": 0.4931144490838051,
+              "lpips": 0.4046248570084572
+            },
+            "test_pose_opt": {
+              "psnr": 18.159230709075928,
+              "ssim": 0.600614994764328,
+              "lpips": 0.3523249626159668
+            }
+          },
+          "blurwine": {
+            "mapped_frames": 29,
+            "seconds": 2.541821641032584,
+            "mapped_fps": 11.409140410111192,
+            "input_fps": 13.376233584268295,
+            "p95_ms": 96.70634662325028,
+            "at_arrival": {
+              "psnr": 18.59020233154297,
+              "ssim": 0.616146519780159,
+              "lpips": 0.26859426870942116
+            },
+            "initial_center_rmse_pct": 0.7688383638983597,
+            "native_orb": {
+              "psnr": 21.04161834716797,
+              "ssim": 0.721253976225853,
+              "lpips": 0.20090564712882042
+            },
+            "pose_transfer": {
+              "psnr": 23.552305698394775,
+              "ssim": 0.8104932457208633,
+              "lpips": 0.18993261829018593
+            },
+            "test_pose_opt": {
+              "psnr": 24.369935512542725,
+              "ssim": 0.831994816660881,
+              "lpips": 0.18726353719830513
+            }
+          }
+        },
+        "throughput": {
+          "seconds": 12.259633798967116,
+          "mapped_frames": 142,
+          "inputs": 170,
+          "input_fps": 13.866645838501526,
+          "mapped_fps": 11.582727700395392,
+          "p95_ms": 98.87661489774472,
+          "train_p95_ms": 99.77277757716365,
+          "train_over_100ms": 7,
+          "median_after_test_ms": 88.52080497308634
+        }
+      },
+      "delta_56_minus_52": {
+        "at_arrival": {
+          "psnr": 5.7315826413884e-05,
+          "ssim": -0.0005602389574050903,
+          "lpips": -0.007649167254567157
+        },
+        "native_orb": {
+          "psnr": -0.03241295814514089,
+          "ssim": 0.001693287491798312,
+          "lpips": -0.006134128198027611
+        },
+        "pose_transfer": {
+          "psnr": 0.18578901290893413,
+          "ssim": 0.006028343737125352,
+          "lpips": -0.008469003811478582
+        },
+        "test_pose_opt": {
+          "psnr": 0.09135041236877584,
+          "ssim": 0.005251818895339877,
+          "lpips": -0.007457698322832579
+        }
+      }
+    },
+    "live_56": {
+      "sha256": {
+        "blurcozy2room": "f19b3f7132b67fce611142fc9cc9b386b360e19532febbd73edb617dd69c15ab",
+        "blurfactory": "9454f34db1bc761be5b9fecd6ea85a64795dccb204e481edcb2cd65c658b6dc3",
+        "blurpool": "caf2b40b35fef1c834e83d04ac0831427ad1697b61a4691335ad0343e6a95db7",
+        "blurtanabata": "e3a48eaf8a7e334fe22dd7ccbdadb4fc52a9321d04bf0c208b8aa6bb878251eb",
+        "blurwine": "5b755583a6ab1cf17d22983407cd9e51959839ec802f3c01f02a4338004705ee"
+      },
+      "replay": {
+        "steps": 52,
+        "source": "replay",
+        "mean": {
+          "at_arrival": {
+            "psnr": 19.5832160949707,
+            "ssim": 0.5928413808345795,
+            "lpips": 0.30601219050586226
+          },
+          "native_orb": {
+            "psnr": 20.682409048080444,
+            "ssim": 0.6282689109444618,
+            "lpips": 0.25900064706802367
+          },
+          "pose_transfer": {
+            "psnr": 22.95298147201538,
+            "ssim": 0.7209018558263779,
+            "lpips": 0.23458828441798688
+          },
+          "test_pose_opt": {
+            "psnr": 25.0034987449646,
+            "ssim": 0.7875329434871674,
+            "lpips": 0.21746554933488368
+          }
+        },
+        "scenes": {
+          "blurcozy2room": {
+            "mapped_frames": 28,
+            "seconds": 2.2328533359686844,
+            "mapped_fps": 12.540008584062548,
+            "input_fps": 15.22715328064738,
+            "p95_ms": 88.00606073345989,
+            "at_arrival": {
+              "psnr": 24.32089900970459,
+              "ssim": 0.7934055924415588,
+              "lpips": 0.12565678171813488
+            },
+            "initial_center_rmse_pct": 5.5714015848085925,
+            "native_orb": {
+              "psnr": 25.304444313049316,
+              "ssim": 0.8069488257169724,
+              "lpips": 0.08846815302968025
+            },
+            "pose_transfer": {
+              "psnr": 26.769938945770264,
+              "ssim": 0.8876044750213623,
+              "lpips": 0.07642981968820095
+            },
+            "test_pose_opt": {
+              "psnr": 29.512977123260498,
+              "ssim": 0.9251805692911148,
+              "lpips": 0.07078336365520954
+            }
+          },
+          "blurfactory": {
+            "mapped_frames": 27,
+            "seconds": 2.267073264985811,
+            "mapped_fps": 11.90962833756014,
+            "input_fps": 14.997309758409063,
+            "p95_ms": 94.01952965708915,
+            "at_arrival": {
+              "psnr": 18.749106407165527,
+              "ssim": 0.517685241997242,
+              "lpips": 0.41433800756931305
+            },
+            "initial_center_rmse_pct": 4.2219268768614135,
+            "native_orb": {
+              "psnr": 17.499797821044922,
+              "ssim": 0.4671736806631088,
+              "lpips": 0.369834803044796
+            },
+            "pose_transfer": {
+              "psnr": 19.755640506744385,
+              "ssim": 0.5829403251409531,
+              "lpips": 0.35229550302028656
+            },
+            "test_pose_opt": {
+              "psnr": 20.57110023498535,
+              "ssim": 0.6226110309362411,
+              "lpips": 0.3467893451452255
+            }
+          },
+          "blurpool": {
+            "mapped_frames": 29,
+            "seconds": 2.3307167069870047,
+            "mapped_fps": 12.442524616168075,
+            "input_fps": 14.58778748102464,
+            "p95_ms": 89.73039129923563,
+            "at_arrival": {
+              "psnr": 19.388204097747803,
+              "ssim": 0.5430839508771896,
+              "lpips": 0.35985179990530014
+            },
+            "initial_center_rmse_pct": 10.521351648150777,
+            "native_orb": {
+              "psnr": 21.443506717681885,
+              "ssim": 0.59611976146698,
+              "lpips": 0.3141428828239441
+            },
+            "pose_transfer": {
+              "psnr": 25.56302309036255,
+              "ssim": 0.7161337733268738,
+              "lpips": 0.2532216049730778
+            },
+            "test_pose_opt": {
+              "psnr": 29.475482940673828,
+              "ssim": 0.8478277623653412,
+              "lpips": 0.19911429286003113
+            }
+          },
+          "blurtanabata": {
+            "mapped_frames": 29,
+            "seconds": 2.2743038830230944,
+            "mapped_fps": 12.751154415412621,
+            "input_fps": 14.949629314621694,
+            "p95_ms": 87.63002019841224,
+            "at_arrival": {
+              "psnr": 16.632492065429688,
+              "ssim": 0.47903531044721603,
+              "lpips": 0.3554389178752899
+            },
+            "initial_center_rmse_pct": 8.550154693126244,
+            "native_orb": {
+              "psnr": 17.40343689918518,
+              "ssim": 0.5239177569746971,
+              "lpips": 0.32396090775728226
+            },
+            "pose_transfer": {
+              "psnr": 19.028961658477783,
+              "ssim": 0.6032766997814178,
+              "lpips": 0.30033495277166367
+            },
+            "test_pose_opt": {
+              "psnr": 21.07915735244751,
+              "ssim": 0.7098185122013092,
+              "lpips": 0.2835265100002289
+            }
+          },
+          "blurwine": {
+            "mapped_frames": 29,
+            "seconds": 2.3212373509886675,
+            "mapped_fps": 12.493336791969268,
+            "input_fps": 14.647360376791555,
+            "p95_ms": 90.09624401223844,
+            "at_arrival": {
+              "psnr": 18.825378894805908,
+              "ssim": 0.6309968084096909,
+              "lpips": 0.2747754454612732
+            },
+            "initial_center_rmse_pct": 0.8176352995896082,
+            "native_orb": {
+              "psnr": 21.760859489440918,
+              "ssim": 0.7471845299005508,
+              "lpips": 0.19859648868441582
+            },
+            "pose_transfer": {
+              "psnr": 23.647343158721924,
+              "ssim": 0.8145540058612823,
+              "lpips": 0.1906595416367054
+            },
+            "test_pose_opt": {
+              "psnr": 24.37877607345581,
+              "ssim": 0.8322268426418304,
+              "lpips": 0.18711423501372337
+            }
+          }
+        },
+        "throughput": {
+          "seconds": 11.426184541953262,
+          "mapped_frames": 142,
+          "inputs": 170,
+          "input_fps": 14.878107331088069,
+          "mapped_fps": 12.427595535379446,
+          "p95_ms": 90.81770006159786,
+          "train_p95_ms": 93.1737395469099,
+          "train_over_100ms": 3,
+          "median_after_test_ms": 80.96581295831129
+        }
+      },
+      "delta_56_minus_52": {
+        "at_arrival": {
+          "psnr": 0.01318197250366282,
+          "ssim": 0.0008129850029945374,
+          "lpips": -0.004392360895872138
+        },
+        "native_orb": {
+          "psnr": 0.019614171981810813,
+          "ssim": 0.0007532820105552451,
+          "lpips": -0.005173102766275417
+        },
+        "pose_transfer": {
+          "psnr": 0.2242311954498284,
+          "ssim": 0.005514915287494593,
+          "lpips": -0.006732350774109358
+        },
+        "test_pose_opt": {
+          "psnr": 0.14914999008178853,
+          "ssim": 0.004674619436264016,
+          "lpips": -0.006363663636147959
+        }
+      }
+    }
+  },
+  "budget_note": "For each live capture, change only the number of mapping updates and replay the same packets. SHA256 covers the same set as paired_52. Timing of replay excludes ORB. Deltas use unrounded equal-weight scene means.",
+  "queue_note": "queue_2_52 is a separate live capture with two packets in flight instead of one. Completion intervals exclude queueing delay prior to service and do not measure end-to-end latency.",
+  "queue_2_52": {
+    "steps": 52,
+    "source": "live",
+    "mean": {
+      "at_arrival": {
+        "psnr": 17.98594460487366,
+        "ssim": 0.5254683136940003,
+        "lpips": 0.3478973239660263
+      },
+      "native_orb": {
+        "psnr": 19.097707080841065,
+        "ssim": 0.5673554569482804,
+        "lpips": 0.30099141150712966
+      },
+      "pose_transfer": {
+        "psnr": 21.732062530517577,
+        "ssim": 0.6780418932437897,
+        "lpips": 0.26417167074978354
+      },
+      "test_pose_opt": {
+        "psnr": 24.666914463043213,
+        "ssim": 0.7766840904951096,
+        "lpips": 0.23582761995494367
+      }
+    },
+    "scenes": {
+      "blurcozy2room": {
+        "mapped_frames": 28,
+        "seconds": 2.5525396059965715,
+        "mapped_fps": 10.969467401885089,
+        "input_fps": 13.320067559431894,
+        "p95_ms": 99.62818596104626,
+        "at_arrival": {
+          "psnr": 23.865680694580078,
+          "ssim": 0.7798683047294617,
+          "lpips": 0.12798375636339188
+        },
+        "initial_center_rmse_pct": 5.5872104832330525,
+        "native_orb": {
+          "psnr": 24.694791316986084,
+          "ssim": 0.7923281937837601,
+          "lpips": 0.0888071097433567
+        },
+        "pose_transfer": {
+          "psnr": 26.836203575134277,
+          "ssim": 0.8894786536693573,
+          "lpips": 0.07627651654183865
+        },
+        "test_pose_opt": {
+          "psnr": 29.48401927947998,
+          "ssim": 0.9268459230661392,
+          "lpips": 0.07050096057355404
+        }
+      },
+      "blurfactory": {
+        "mapped_frames": 27,
+        "seconds": 2.406546393991448,
+        "mapped_fps": 11.2193972521836,
+        "input_fps": 14.128129873120088,
+        "p95_ms": 97.07046964322215,
+        "at_arrival": {
+          "psnr": 15.8493173122406,
+          "ssim": 0.4175545275211334,
+          "lpips": 0.441667839884758
+        },
+        "initial_center_rmse_pct": 6.042455743811018,
+        "native_orb": {
+          "psnr": 16.5679612159729,
+          "ssim": 0.4483402222394943,
+          "lpips": 0.4028514251112938
+        },
+        "pose_transfer": {
+          "psnr": 18.955068111419678,
+          "ssim": 0.5591807514429092,
+          "lpips": 0.36351680010557175
+        },
+        "test_pose_opt": {
+          "psnr": 20.567246437072754,
+          "ssim": 0.6214648932218552,
+          "lpips": 0.35642511397600174
+        }
+      },
+      "blurpool": {
+        "mapped_frames": 29,
+        "seconds": 2.578003741975408,
+        "mapped_fps": 11.249013928032008,
+        "input_fps": 13.188499088037526,
+        "p95_ms": 99.26793242339045,
+        "at_arrival": {
+          "psnr": 18.638563632965088,
+          "ssim": 0.5123583525419235,
+          "lpips": 0.40306705981492996
+        },
+        "initial_center_rmse_pct": 12.221420759524241,
+        "native_orb": {
+          "psnr": 20.56942653656006,
+          "ssim": 0.569027729332447,
+          "lpips": 0.35377462208271027
+        },
+        "pose_transfer": {
+          "psnr": 23.497774600982666,
+          "ssim": 0.65657739341259,
+          "lpips": 0.2946392633020878
+        },
+        "test_pose_opt": {
+          "psnr": 28.02905797958374,
+          "ssim": 0.8159230947494507,
+          "lpips": 0.224143385887146
+        }
+      },
+      "blurtanabata": {
+        "mapped_frames": 29,
+        "seconds": 2.590055969019886,
+        "mapped_fps": 11.196669240693671,
+        "input_fps": 13.127129454606374,
+        "p95_ms": 92.79498652322218,
+        "at_arrival": {
+          "psnr": 13.884059429168701,
+          "ssim": 0.3515540584921837,
+          "lpips": 0.472828172147274
+        },
+        "initial_center_rmse_pct": 8.457522219861184,
+        "native_orb": {
+          "psnr": 14.448914527893066,
+          "ssim": 0.3813374564051628,
+          "lpips": 0.4400763437151909
+        },
+        "pose_transfer": {
+          "psnr": 17.22998857498169,
+          "ssim": 0.5211743265390396,
+          "lpips": 0.37979863584041595
+        },
+        "test_pose_opt": {
+          "psnr": 20.96485471725464,
+          "ssim": 0.6906241476535797,
+          "lpips": 0.3316127732396126
+        }
+      },
+      "blurwine": {
+        "mapped_frames": 29,
+        "seconds": 2.5687155909836292,
+        "mapped_fps": 11.28968894096023,
+        "input_fps": 13.236187034229236,
+        "p95_ms": 99.12315270048566,
+        "at_arrival": {
+          "psnr": 17.69210195541382,
+          "ssim": 0.5660063251852989,
+          "lpips": 0.2939397916197777
+        },
+        "initial_center_rmse_pct": 0.8232903749703491,
+        "native_orb": {
+          "psnr": 19.207441806793213,
+          "ssim": 0.6457436829805374,
+          "lpips": 0.2194475568830967
+        },
+        "pose_transfer": {
+          "psnr": 22.14127779006958,
+          "ssim": 0.7637983411550522,
+          "lpips": 0.20662713795900345
+        },
+        "test_pose_opt": {
+          "psnr": 24.28939390182495,
+          "ssim": 0.828562393784523,
+          "lpips": 0.19645586609840393
+        }
+      }
+    },
+    "throughput": {
+      "seconds": 12.695861301966943,
+      "mapped_frames": 142,
+      "inputs": 170,
+      "input_fps": 13.390190390128337,
+      "mapped_fps": 11.184747267048376,
+      "p95_ms": 99.27139416686258,
+      "train_p95_ms": 100.52157257450743,
+      "train_over_100ms": 8,
+      "median_after_test_ms": 83.55018746806309
+    }
+  },
+  "tracking_probe": {
+    "note": "Single development pass on two challenging scenes. ORB fed at intervals approximating the live run. No mapping. All ground truth used only for scoring after capture.",
+    "settings": [
+      "features",
+      "scaleFactor",
+      "levels",
+      "iniThFAST",
+      "minThFAST"
+    ],
+    "rmse": [
+      "raw center %",
+      "raw rotation deg",
+      "corrected base center %",
+      "corrected base rotation deg"
+    ],
+    "runs": {
+      "base": {
+        "settings": [
+          4000,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            4.136,
+            1.535,
+            4.041,
+            1.482
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            7.506,
+            1.707,
+            6.135,
+            1.305
+          ]
+        }
+      },
+      "standard": {
+        "settings": [
+          4000,
+          1.2,
+          8,
+          20,
+          7
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            5.549,
+            2.1,
+            5.021,
+            1.845
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            7.554,
+            1.281,
+            5.532,
+            0.955
+          ]
+        }
+      },
+      "fast": {
+        "settings": [
+          3000,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            6.114,
+            2.195,
+            5.112,
+            2.029
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 28,
+          "rmse": [
+            6.978,
+            1.357,
+            6.963,
+            1.357
+          ]
+        }
+      },
+      "many": {
+        "settings": [
+          4800,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            7.064,
+            2.635,
+            6.784,
+            2.543
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 28,
+          "rmse": [
+            12.424,
+            3.571,
+            7.843,
+            2.552
+          ]
+        }
+      },
+      "more": {
+        "settings": [
+          6000,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": false
+        },
+        "blurtanabata": {
+          "valid": false
+        }
+      },
+      "medium": {
+        "settings": [
+          3500,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            6.992,
+            2.342,
+            5.835,
+            2.171
+          ]
+        },
+        "blurtanabata": {
+          "valid": false
+        }
+      },
+      "short": {
+        "settings": [
+          4000,
+          1.2,
+          6,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            8.954,
+            3.556,
+            8.587,
+            3.411
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            13.886,
+            5.156,
+            14.035,
+            5.033
+          ]
+        }
+      },
+      "tall": {
+        "settings": [
+          4000,
+          1.2,
+          10,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            6.857,
+            2.357,
+            6.055,
+            2.258
+          ]
+        },
+        "blurtanabata": {
+          "valid": false
+        }
+      },
+      "clear": {
+        "settings": [
+          4000,
+          1.2,
+          8,
+          16,
+          5
+        ],
+        "blurfactory": {
+          "valid": false
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            10.978,
+            2.469,
+            10.836,
+            2.374
+          ]
+        }
+      },
+      "high": {
+        "settings": [
+          4000,
+          1.2,
+          8,
+          25,
+          10
+        ],
+        "blurfactory": {
+          "valid": false
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            5.613,
+            1.006,
+            3.951,
+            0.768
+          ]
+        }
+      },
+      "sparse": {
+        "settings": [
+          2000,
+          1.2,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            3.744,
+            1.441,
+            3.735,
+            1.413
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            17.475,
+            3.841,
+            16.684,
+            3.559
+          ]
+        }
+      },
+      "thick": {
+        "settings": [
+          4000,
+          1.25,
+          8,
+          12,
+          5
+        ],
+        "blurfactory": {
+          "valid": true,
+          "training_frames": 27,
+          "rmse": [
+            5.302,
+            1.861,
+            4.811,
+            1.784
+          ]
+        },
+        "blurtanabata": {
+          "valid": true,
+          "training_frames": 29,
+          "rmse": [
+            5.434,
+            1.22,
+            5.245,
+            1.218
+          ]
+        }
+      }
+    }
+  },
+  "tracking_80pct": {
+    "steps": 52,
+    "source": "replay",
+    "mean": {
+      "at_arrival": {
+        "psnr": 18.963616561889648,
+        "ssim": 0.5814347594976426,
+        "lpips": 0.3019111841917038
+      },
+      "native_orb": {
+        "psnr": 19.39777464866638,
+        "ssim": 0.5835597380995751,
+        "lpips": 0.25633912794291974
+      },
+      "pose_transfer": {
+        "psnr": 22.784633445739747,
+        "ssim": 0.7214711517095566,
+        "lpips": 0.22362776100635529
+      },
+      "test_pose_opt": {
+        "psnr": 24.59736099243164,
+        "ssim": 0.7823526918888092,
+        "lpips": 0.22082529067993165
+      }
+    },
+    "scenes": {
+      "blurcozy2room": {
+        "mapped_frames": 28,
+        "seconds": 2.271390996989794,
+        "mapped_fps": 12.327247945029084,
+        "input_fps": 14.968801076106745,
+        "p95_ms": 88.32433093630243,
+        "at_arrival": {
+          "psnr": 19.248119831085205,
+          "ssim": 0.6200127601623535,
+          "lpips": 0.18340354785323143
+        },
+        "initial_center_rmse_pct": 7.744918858498123,
+        "native_orb": {
+          "psnr": 20.51665735244751,
+          "ssim": 0.6494943052530289,
+          "lpips": 0.1363066453486681
+        },
+        "pose_transfer": {
+          "psnr": 26.56320571899414,
+          "ssim": 0.8707817941904068,
+          "lpips": 0.09858991205692291
+        },
+        "test_pose_opt": {
+          "psnr": 28.702955722808838,
+          "ssim": 0.9094266444444656,
+          "lpips": 0.0930822603404522
+        }
+      },
+      "blurfactory": {
+        "mapped_frames": 27,
+        "seconds": 2.139074640988838,
+        "mapped_fps": 12.622280439694526,
+        "input_fps": 15.894723516652366,
+        "p95_ms": 88.78747004200704,
+        "at_arrival": {
+          "psnr": 19.00899887084961,
+          "ssim": 0.5315165817737579,
+          "lpips": 0.4114972800016403
+        },
+        "initial_center_rmse_pct": 4.083363669455169,
+        "native_orb": {
+          "psnr": 18.136224269866943,
+          "ssim": 0.5136846899986267,
+          "lpips": 0.35794443637132645
+        },
+        "pose_transfer": {
+          "psnr": 19.65370512008667,
+          "ssim": 0.5868520736694336,
+          "lpips": 0.34100111573934555
+        },
+        "test_pose_opt": {
+          "psnr": 20.55525541305542,
+          "ssim": 0.630169004201889,
+          "lpips": 0.33600157499313354
+        }
+      },
+      "blurpool": {
+        "mapped_frames": 28,
+        "seconds": 2.2061941170250066,
+        "mapped_fps": 12.691539599315606,
+        "input_fps": 15.411155227740378,
+        "p95_ms": 88.50977951369714,
+        "at_arrival": {
+          "psnr": 19.553427696228027,
+          "ssim": 0.5562208369374275,
+          "lpips": 0.33317968994379044
+        },
+        "initial_center_rmse_pct": 3.5591179142866864,
+        "native_orb": {
+          "psnr": 21.314077854156494,
+          "ssim": 0.5726156309247017,
+          "lpips": 0.29316191002726555
+        },
+        "pose_transfer": {
+          "psnr": 24.9437518119812,
+          "ssim": 0.7085786759853363,
+          "lpips": 0.23749352246522903
+        },
+        "test_pose_opt": {
+          "psnr": 26.79113531112671,
+          "ssim": 0.7579833567142487,
+          "lpips": 0.25719980150461197
+        }
+      },
+      "blurtanabata": {
+        "mapped_frames": 29,
+        "seconds": 2.259885707986541,
+        "mapped_fps": 12.83250736863048,
+        "input_fps": 15.045008639084012,
+        "p95_ms": 92.57215408142656,
+        "at_arrival": {
+          "psnr": 19.235759258270264,
+          "ssim": 0.6335218399763107,
+          "lpips": 0.2847370617091656
+        },
+        "initial_center_rmse_pct": 4.527782003630645,
+        "native_orb": {
+          "psnr": 19.18616533279419,
+          "ssim": 0.617222361266613,
+          "lpips": 0.2536732666194439
+        },
+        "pose_transfer": {
+          "psnr": 19.729697704315186,
+          "ssim": 0.6474168002605438,
+          "lpips": 0.23509666323661804
+        },
+        "test_pose_opt": {
+          "psnr": 22.870028018951416,
+          "ssim": 0.7930968552827835,
+          "lpips": 0.21583294868469238
+        }
+      },
+      "blurwine": {
+        "mapped_frames": 29,
+        "seconds": 2.2849974319688044,
+        "mapped_fps": 12.691480346659715,
+        "input_fps": 14.879666613325183,
+        "p95_ms": 89.9856882286258,
+        "at_arrival": {
+          "psnr": 17.771777153015137,
+          "ssim": 0.5659017786383629,
+          "lpips": 0.2967383414506912
+        },
+        "initial_center_rmse_pct": 1.3619205509495154,
+        "native_orb": {
+          "psnr": 17.835748434066772,
+          "ssim": 0.5647817030549049,
+          "lpips": 0.24060938134789467
+        },
+        "pose_transfer": {
+          "psnr": 23.032806873321533,
+          "ssim": 0.7937264144420624,
+          "lpips": 0.2059575915336609
+        },
+        "test_pose_opt": {
+          "psnr": 24.06743049621582,
+          "ssim": 0.8210875988006592,
+          "lpips": 0.2020098678767681
+        }
+      }
+    },
+    "throughput": {
+      "seconds": 11.161542894958984,
+      "mapped_frames": 141,
+      "inputs": 170,
+      "input_fps": 15.230869208662813,
+      "mapped_fps": 12.63266210836151,
+      "p95_ms": 90.40821768867316,
+      "train_p95_ms": 90.8488390268758,
+      "train_over_100ms": 1,
+      "median_after_test_ms": 79.04687899281271
+    }
+  },
+  "tracking_80pct_note": "Separate 480x320 diagnostic ORB capture, 600x400 mapping with the prototype computing the box mean directly on grayscale. Tracking is excluded from its replay time."
+}
