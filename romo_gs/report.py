@@ -117,10 +117,12 @@ def markdown(data, results_filename="results.json"):
     if offline_only:
         timing_note += " Offline stages give the number of shuffled single-frame training updates."
     direct = all("online_timing" in scene for scene in scenes.values())
-    geometry = ("The mapper used native per-frame ORB poses and points without trajectory completion. "
+    geometry = ("The mapper started from per-frame ORB poses and points without trajectory completion. "
                 "Tracking saw all inputs. Only blurred training images supplied mapping losses." if direct else
                 "The mapper triangulated landmarks from covered training views and normalized their median depth "
                 "in the first training camera to 2.")
+    if direct:
+        geometry += " Initial training pose errors use uncorrected ORB poses."
     lines = [title, "",
              f"Seed {data['seed']}. The forward tracker visited frames 0–33 in each scene. "
              f"The evaluation covers {covered} of {len(TEST_IDS) * len(scenes)} held-out sharp views. "
@@ -149,6 +151,9 @@ def markdown(data, results_filename="results.json"):
                           "Simpson integration produced five poses around the midpoint. Online mapping combined "
                           "the changing projected centers, depths and covariances into one ellipse and one "
                           "depth key per Gaussian. The single sort cannot represent order changes."])
+            if all(s["online_controls"].get("transmissions") == 2 for s in scenes.values()):
+                lines.append("One traversal maintained early and late transmittance. The two alpha values "
+                             "share a footprint and their mean equals its opacity at each pixel.")
         else:
             lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
         if all(s.get("online_controls", {}).get("sweep_init") == "image_structure_tensor"
@@ -156,13 +161,18 @@ def markdown(data, results_filename="results.json"):
             lines.append("The current blurred training image supplied the initial shutter direction. "
                          "Optimization then updated all six components of camera motion.")
         if all(scene["tracker"].get("keyframe_updates") for scene in scenes.values()):
-            lines.append("Each camera started at its direct TrackMonocular pose. When ORB revised a past "
-                         "training keyframe, its replay camera and the centers seeded in it moved together. "
-                         "The original camera records and the native test poses stayed unchanged.")
+            lines.append("The original TrackMonocular records and native test poses stayed unchanged. "
+                         "When the mapper accepted a keyframe revision, its camera and the Gaussian centers "
+                         "seeded in it moved together.")
+            if all("recovered_training_slots" in s.get("online_controls", {}) for s in scenes.values()):
+                count = sum(len(s["online_controls"]["recovered_training_slots"]) for s in scenes.values())
+                lines.append(f"For {count} weak training poses, sparse optical flow from earlier training "
+                             "views and PnP supplied the mapper's initialization. These cameras ignored "
+                             "later ORB promotion and retained their training reference.")
             if all(s.get("online_controls", {}).get("relative_to") == "latest_visible_training_keyframe"
                    for s in scenes.values()):
-                lines.append("Other training cameras kept their arrival transform relative to the most recent "
-                             "available training keyframe until ORB published their own keyframe poses.")
+                lines.append("Non-keyframes retained their transform relative to the latest available "
+                             "training keyframe until the mapper accepted a new pose.")
         if "refined" in stages:
             models = {scene["training_controls"]["exposure_model"] for scene in scenes.values()}
             lines.append("Offline photometric bundle adjustment continued the saved map, midpoints and motion.")
@@ -173,8 +183,15 @@ def markdown(data, results_filename="results.json"):
                 if all(s["training_controls"].get("loss_reductions") for s in scenes.values()):
                     lines.append("BA compared pooled images first and finished at full resolution.")
             elif models == {"time_shutter"}:
-                lines.append("BA continued the saved field and frame codes. It sorted and composited each of "
-                             "four exposure intervals independently, then averaged the four colors.")
+                lines.append("BA continued the saved field and frame codes.")
+                if all(s["training_controls"].get("shared_depth_order") for s in scenes.values()):
+                    lines.append("BA kept four interval ellipses per Gaussian and accumulated four "
+                                 "transmittances in one traversal of the same sorted list.")
+                elif all(s["training_controls"].get("transmissions") == 2 for s in scenes.values()):
+                    lines.append("Each BA update used the same single traversal with two transmittances.")
+                elif all(s["training_controls"].get("shutter_intervals") == 4 for s in scenes.values()):
+                    lines.append("BA sorted and composited four exposure intervals independently "
+                                 "and averaged their colors.")
             elif models == {"ode"}:
                 lines.append("Offline exposure integration used the Neural ODE.")
         if "pose_transfer" in data["equal_weight_scene_means"]["online"]:

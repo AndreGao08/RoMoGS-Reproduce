@@ -12,6 +12,8 @@ constexpr int channels = 11;
 constexpr float cutoff = 1.f / 255.f;
 constexpr float max_alpha = 0.999f;
 constexpr float min_transmission = 1e-5f;
+// Keep a reversible product even if only one of the two paths is opaque.
+constexpr float reversible_floor = 1e-28f;
 
 struct Footprint {
     float value;
@@ -105,26 +107,39 @@ __device__ int pixel_index(int width, int height, int columns, int tile, int& x,
     return x < width && y < height ? (layer * height + y) * width + x : -1;
 }
 
+// dx,dy are center minus pixel. Both signs share one EWA evaluation and
+// their alphas average to the unsplit opacity, even near saturation.
+struct Split {
+    float dot, q, radius, plus, minus;
+};
+__device__ Split split_alpha(const float* s, float dx, float dy, float a) {
+    const float dot = -fmaf(s[5], dx, s[6] * dy);
+    const float q = fminf(1.f, fmaxf(-1.f, dot));
+    const float radius = fminf(a, max_alpha - a);
+    return {dot, q, radius, fmaf(radius, q, a), fmaf(-radius, q, a)};
+}
+
 // A sharp shutter sample stores camera-space z in the unused sweep slot 5.
 // Keep its weighted depth numerator in the state until exposure averaging.
-template <bool analytic, bool with_depth, bool layered = false>
+template <bool analytic, bool with_depth, bool layered = false, bool dual = false>
 __global__ void forward_kernel(const float* splats, const int* ids, const int* offsets,
                                float* output, int* last, const float* depths, float* depth_sum,
                                int width, int height, int columns,
                                int tile, float minimum_a) {
     static_assert(!layered || !analytic);
     constexpr bool packed_depth = layered && with_depth;
-    constexpr int stride = packed_depth ? 5 : 4;
+    static_assert(!dual || (!analytic && !with_depth && !layered));
+    constexpr int stride = packed_depth || dual ? 5 : 4;
     const int index = blockIdx.x;
     int x, y;
     const int pixel = pixel_index<layered>(width, height, columns, tile, x, y);
     if (pixel < 0)
         return;
-    float r = 0, g = 0, b = 0, z = 0, t = 1;
-    int final_step = -1;
+    float r = 0, g = 0, b = 0, z = 0, t = 1, other = 1;
+    int final_step = -1, other_step = -1;
     const int start = offsets[index];
     const int count = offsets[index + 1] - start;
-    for (int j = 0; j < count && t >= min_transmission; ++j) {
+    for (int j = 0; j < count && (t >= min_transmission || (dual && other >= min_transmission)); ++j) {
         const int id = ids[start + j];
         const float* s = splats + channels * id;
         const auto f = footprint<analytic, false>(s[0] - x, s[1] - y, s[2], s[3], s[4],
@@ -133,7 +148,20 @@ __global__ void forward_kernel(const float* splats, const int* ids, const int* o
         if (raw < cutoff)
             continue;
         const float alpha = fminf(raw, max_alpha);
-        const float w = t * alpha;
+        float w = t * alpha;
+        if constexpr (dual) {
+            const auto a = split_alpha(s, s[0] - x, s[1] - y, alpha);
+            const bool live = t >= reversible_floor, live_other = other >= reversible_floor;
+            const float plus = live ? a.plus : 0.f, minus = live_other ? a.minus : 0.f;
+            w = .5f * (t * plus + other * minus);
+            t *= 1 - plus;
+            other *= 1 - minus;
+            if (live) final_step = j;
+            if (live_other) other_step = j;
+        } else {
+            t *= 1 - alpha;
+            final_step = j;
+        }
         r = fmaf(w, s[8], r);
         g = fmaf(w, s[9], g);
         b = fmaf(w, s[10], b);
@@ -141,15 +169,18 @@ __global__ void forward_kernel(const float* splats, const int* ids, const int* o
             z = fmaf(w, s[5], z);
         else if constexpr (with_depth)
             z = fmaf(w, depths[id], z);
-        t *= 1 - alpha;
-        final_step = j;
     }
     output[pixel * stride] = r;
     output[pixel * stride + 1] = g;
     output[pixel * stride + 2] = b;
     output[pixel * stride + 3] = t;
-    last[pixel] = final_step;
-    if constexpr (packed_depth)
+    if constexpr (dual)
+        reinterpret_cast<int2*>(last)[pixel] = make_int2(final_step, other_step);
+    else
+        last[pixel] = final_step;
+    if constexpr (dual)
+        output[pixel * stride + 4] = other;
+    else if constexpr (packed_depth)
         output[pixel * stride + 4] = z;
     else if constexpr (with_depth)
         depth_sum[pixel] = z;
@@ -163,25 +194,48 @@ __device__ void add_warp(float* cell, float value) {
         atomicAdd(cell, value);
 }
 
-template <bool analytic, bool packed_depth = false, bool layered = false>
+// One reduced channel per lane. N must be a power of two.
+template <int N>
+__device__ float warp_channels(float (&values)[N], int lane) {
+    #pragma unroll
+    for (int bit = N / 2; bit; bit >>= 1) {
+        #pragma unroll
+        for (int k = 0; k < bit; ++k) {
+            const float keep = lane & bit ? values[k + bit] : values[k];
+            const float send = lane & bit ? values[k] : values[k + bit];
+            values[k] = keep + __shfl_xor_sync(0xffffffff, send, bit);
+        }
+    }
+    float sum = values[0];
+    #pragma unroll
+    for (int d = N; d < 32; d *= 2)
+        sum += __shfl_down_sync(0xffffffff, sum, d);
+    return sum;
+}
+
+template <bool analytic, bool packed_depth = false, bool layered = false, bool dual = false>
 __global__ void backward_kernel(const float* splats, const int* ids, const int* offsets,
                                 const float* state, const int* last, const float* output_grad,
                                 float* output, float* score, int* observed, int width, int height, int columns,
                                 int tile, float minimum_a) {
     static_assert(!packed_depth || (layered && !analytic));
-    constexpr int stride = packed_depth ? 5 : 4;
+    static_assert(!dual || (!analytic && !packed_depth && !layered));
+    constexpr int stride = packed_depth || dual ? 5 : 4;
     const int index = blockIdx.x;
     int x, y;
     const int local = pixel_index<layered>(width, height, columns, tile, x, y);
     // Padded lanes must still participate in each warp reduction.
     const int pixel = local >= 0 ? local : 0;
-    const int end = local >= 0 ? last[pixel] : -1;
+    const int2 ends = dual ? reinterpret_cast<const int2*>(last)[pixel] : make_int2(last[pixel], -1);
+    const int end = local >= 0 ? max(ends.x, ends.y) : -1;
     const float* v = output_grad + pixel * stride;
     // Rows of five floats need not be aligned for a float4 load.
-    const float4 grad = packed_depth ? make_float4(v[0], v[1], v[2], v[3])
+    const float4 grad = packed_depth || dual ? make_float4(v[0], v[1], v[2], v[3])
                                      : reinterpret_cast<const float4*>(output_grad)[pixel];
     float t = state[pixel * stride + 3];
     float suffix = grad.w;
+    float other = dual ? state[pixel * stride + 4] : 0;
+    float other_suffix = dual ? v[4] : 0;
     const int start = offsets[index];
     int warp_end = end;
     #pragma unroll
@@ -202,21 +256,43 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
             if (raw >= cutoff) {
                 contributes = true;
                 const float alpha = fminf(raw, max_alpha);
-                const float stay = 1 - alpha;
-                t /= stay;
                 float value = fmaf(grad.x, s[8], fmaf(grad.y, s[9], grad.z * s[10]));
-                if constexpr (packed_depth) {
-                    // z contributes to every preceding opacity through the suffix.
-                    value = fmaf(v[4], s[5], value);
-                    derivatives[5] = v[4] * t * alpha;
+                float d_alpha, w;
+                if constexpr (dual) {
+                    const auto a = split_alpha(s, dx, dy, alpha);
+                    const bool live = j <= ends.x, live_other = j <= ends.y;
+                    const float plus = live ? a.plus : 0.f, minus = live_other ? a.minus : 0.f;
+                    t /= 1 - plus;
+                    other /= 1 - minus;
+                    w = .5f * (t * plus + other * minus);
+                    const float dp = live ? .5f * value - suffix : 0.f;
+                    const float dm = live_other ? .5f * value - other_suffix : 0.f;
+                    const float gp = t * dp, gm = other * dm;
+                    suffix = fmaf(plus, dp, suffix);
+                    other_suffix = fmaf(minus, dm, other_suffix);
+                    const float slope = float(alpha < max_alpha*.5f) - float(alpha > max_alpha*.5f);
+                    d_alpha = (gp + gm) + slope * a.q * (gp - gm);
+                    const float dq = fabsf(a.dot) <= 1 ? a.radius * (gp - gm) : 0;
+                    derivatives[5] = -dx * dq;
+                    derivatives[6] = -dy * dq;
+                    derivatives[0] = -s[5] * dq;
+                    derivatives[1] = -s[6] * dq;
+                } else {
+                    t /= 1 - alpha;
+                    w = t * alpha;
+                    if constexpr (packed_depth) {
+                        // z contributes to every preceding opacity through the suffix.
+                        value = fmaf(v[4], s[5], value);
+                        derivatives[5] = v[4] * t * alpha;
+                    }
+                    const float delta = value - suffix;
+                    d_alpha = t * delta;
+                    suffix = fmaf(alpha, delta, suffix);
                 }
-                const float delta = value - suffix;
-                const float d_alpha = t * delta;
-                suffix = fmaf(alpha, delta, suffix);
 
-                derivatives[8] = grad.x * t * alpha;
-                derivatives[9] = grad.y * t * alpha;
-                derivatives[10] = grad.z * t * alpha;
+                derivatives[8] = dual ? grad.x * w : grad.x * t * alpha;
+                derivatives[9] = dual ? grad.y * w : grad.y * t * alpha;
+                derivatives[10] = dual ? grad.z * w : grad.z * t * alpha;
                 if (raw <= max_alpha) {
                     if constexpr (analytic)
                         f = footprint<true, true>(dx, dy, xx, xy, yy, sx, sy, minimum_a);
@@ -224,8 +300,8 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
                     const float d_kernel = d_alpha * s[7];
                     const float mx = dx * f.value + sx * f.first;
                     const float my = dy * f.value + sy * f.first;
-                    derivatives[0] = -d_kernel * (xx * mx + xy * my);
-                    derivatives[1] = -d_kernel * (xy * mx + yy * my);
+                    derivatives[0] -= d_kernel * (xx * mx + xy * my);
+                    derivatives[1] -= d_kernel * (xy * mx + yy * my);
                     derivatives[2] = -0.5f * d_kernel * (dx * (mx + sx * f.first) + sx * sx * f.second);
                     derivatives[3] = -d_kernel * (dx * my + dy * sx * f.first + sx * sy * f.second);
                     derivatives[4] = -0.5f * d_kernel * (dy * (my + sy * f.first) + sy * sy * f.second);
@@ -245,26 +321,22 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
         const int lane = threadIdx.x & 31;
         float sums[8] = {derivatives[0], derivatives[1], derivatives[2], derivatives[3],
                          derivatives[4], derivatives[7], derivatives[8], derivatives[9]};
-        #pragma unroll
-        for (int bit = 4; bit; bit >>= 1) {
-            #pragma unroll
-            for (int k = 0; k < bit; ++k) {
-                const float keep = lane & bit ? sums[k + bit] : sums[k];
-                const float send = lane & bit ? sums[k] : sums[k + bit];
-                sums[k] = keep + __shfl_xor_sync(0xffffffff, send, bit);
-            }
-        }
-        float sum = sums[0];
-        sum += __shfl_down_sync(0xffffffff, sum, 8);
-        sum += __shfl_down_sync(0xffffffff, sum, 16);
+        const float sum = warp_channels(sums, lane);
         float* out = output + channels * id;
         if (lane < 8 && sum != 0)
             atomicAdd(out + (lane < 5 ? lane : lane + 2), sum);
-        add_warp(out + 10, derivatives[10]);
-        if constexpr (analytic || packed_depth)
-            add_warp(out + 5, derivatives[5]);
-        if constexpr (analytic)
-            add_warp(out + 6, derivatives[6]);
+        if constexpr (dual) {
+            float tail[4] = {derivatives[5], derivatives[6], derivatives[10], 0.f};
+            const float remainder = warp_channels(tail, lane);
+            if (lane < 3 && remainder != 0)
+                atomicAdd(out + (lane < 2 ? lane + 5 : 10), remainder);
+        } else {
+            add_warp(out + 10, derivatives[10]);
+            if constexpr (analytic || packed_depth)
+                add_warp(out + 5, derivatives[5]);
+            if constexpr (analytic)
+                add_warp(out + 6, derivatives[6]);
+        }
         if (score != nullptr)
             add_warp(score + id, derivatives[7] * derivatives[7]);
         if (observed != nullptr && (threadIdx.x & 31) == 0)
@@ -483,10 +555,117 @@ __global__ void sampled_diagonal_kernel(const float* splats, const float* projec
         }
     }
 }
+// Four independent footprints and one shared color per depth-sorted entry.
+constexpr int interval_channels = 4 * 6 + 3;
+
+__global__ void interval_forward_kernel(const float* packed, const int* ids, const int* offsets,
+                                        float* state, int* last, int h, int w) {
+    int x, y;
+    const int p = pixel_index<false>(w, h, (w + 7) / 8, shutter_tile, x, y);
+    if (p < 0) return;
+    float t[4] = {1, 1, 1, 1}, rgb[3] = {};
+    int end[4] = {-1, -1, -1, -1};
+    const int start = offsets[blockIdx.x], count = offsets[blockIdx.x + 1] - start;
+    for (int j = 0; j < count; ++j) {
+        const float* row = packed + interval_channels * ids[start + j];
+        float weight = 0;
+        bool live = false;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            if (t[k] < min_transmission) continue;
+            const float* s = row + 6*k;
+            const auto f = footprint<false, false>(s[0]-x, s[1]-y, s[2], s[3], s[4], 0, 0, 0);
+            const float raw = s[5] * f.value;
+            if (raw >= cutoff) {
+                const float a = fminf(raw, max_alpha);
+                weight += t[k] * a;
+                t[k] *= 1 - a;
+                end[k] = j;
+            }
+            live |= t[k] >= min_transmission;
+        }
+        #pragma unroll
+        for (int c = 0; c < 3; ++c)
+            rgb[c] = fmaf(.25f * weight, row[24+c], rgb[c]);
+        if (!live) break;
+    }
+    #pragma unroll
+    for (int c = 0; c < 3; ++c)
+        state[7*p+c] = rgb[c];
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        state[7*p+3+k] = t[k];
+        last[4*p+k] = end[k];
+    }
+}
+
+__global__ void interval_backward_kernel(const float* packed, const int* ids, const int* offsets,
+                                         const float* state, const int* last, const float* grad,
+                                         float* out, int h, int w) {
+    int x, y;
+    const int local = pixel_index<false>(w, h, (w + 7) / 8, shutter_tile, x, y);
+    const int p = max(0, local), lane = threadIdx.x & 31;
+    const float* g = grad + 7*p;
+    float t[4], suffix[4];
+    int end[4], top = -1;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        t[k] = state[7*p+3+k];
+        suffix[k] = g[3+k];
+        end[k] = local < 0 ? -1 : last[4*p+k];
+        top = max(top, end[k]);
+    }
+    #pragma unroll
+    for (int bit = 16; bit; bit >>= 1)
+        top = max(top, __shfl_xor_sync(0xffffffff, top, bit));
+    const int start = offsets[blockIdx.x];
+    for (int j = top; j >= 0; --j) {
+        const int index = interval_channels * ids[start+j];
+        const float* row = packed + index;
+        const float value = .25f * (g[0]*row[24] + g[1]*row[25] + g[2]*row[26]);
+        float weight = 0;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            float d[8] = {};
+            if (j <= end[k]) {
+                const float* s = row + 6*k;
+                const float dx = s[0]-x, dy = s[1]-y;
+                const auto f = footprint<false, false>(dx, dy, s[2], s[3], s[4], 0, 0, 0);
+                const float raw = s[5] * f.value;
+                if (raw >= cutoff) {
+                    const float a = fminf(raw, max_alpha);
+                    t[k] /= 1 - a;
+                    weight += t[k] * a;
+                    const float delta = value - suffix[k];
+                    suffix[k] = fmaf(a, delta, suffix[k]);
+                    if (raw <= max_alpha) {
+                        const float da = t[k] * delta, q = -da * raw;
+                        d[0] = q * (s[2]*dx + s[3]*dy);
+                        d[1] = q * (s[3]*dx + s[4]*dy);
+                        d[2] = .5f*q*dx*dx;
+                        d[3] = q*dx*dy;
+                        d[4] = .5f*q*dy*dy;
+                        d[5] = da * f.value;
+                    }
+                }
+            }
+            if (__any_sync(0xffffffff, d[5] != 0)) {
+                const float sum = warp_channels(d, lane);
+                if (lane < 6 && sum != 0) atomicAdd(out + index + 6*k + lane, sum);
+            }
+        }
+        if (__any_sync(0xffffffff, weight > 0)) {
+            float color[4] = {.25f*weight*g[0], .25f*weight*g[1], .25f*weight*g[2], 0};
+            const float sum = warp_channels(color, lane);
+            if (lane < 3 && sum != 0) atomicAdd(out + index + 24 + lane, sum);
+        }
+    }
+}
+
 int shutter_layers(const at::Tensor& packed, const at::Tensor& ids, const at::Tensor& offsets,
-                   int height, int width) {
+                   int height, int width, int stride = channels) {
     TORCH_CHECK(packed.is_cuda() && packed.is_contiguous() && packed.scalar_type() == at::kFloat &&
-                packed.dim() == 2 && packed.size(1) == channels && packed.numel() <= INT_MAX);
+                packed.dim() == 2 && packed.size(1) == stride && packed.numel() <= INT_MAX);
     for (const auto& t : {ids, offsets})
         TORCH_CHECK(t.device() == packed.device() && t.is_contiguous() && t.scalar_type() == at::kInt &&
                     t.dim() == 1 && t.numel() <= INT_MAX);
@@ -499,6 +678,69 @@ int shutter_layers(const at::Tensor& packed, const at::Tensor& ids, const at::Te
     return blocks / tiles;
 }
 } // namespace
+
+std::vector<at::Tensor> intervals_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, int h, int w) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, interval_channels) == 1 && h*w <= INT_MAX/7);
+    const c10::cuda::CUDAGuard guard(packed.device());
+    auto state = at::empty({h, w, 7}, packed.options()), last = at::empty({h, w, 4}, offsets.options());
+    interval_forward_kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(),
+        state.data_ptr<float>(), last.data_ptr<int>(), h, w);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return {state, last};
+}
+
+at::Tensor intervals_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
+                              at::Tensor last, at::Tensor grad, int h, int w) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, h, w, interval_channels) == 1 && h*w <= INT_MAX/7);
+    for (const auto& t : {state, last, grad})
+        TORCH_CHECK(t.device() == packed.device() && t.is_contiguous());
+    TORCH_CHECK(state.sizes() == at::IntArrayRef({h, w, 7}) && grad.sizes() == state.sizes() &&
+                last.sizes() == at::IntArrayRef({h, w, 4}));
+    const c10::cuda::CUDAGuard guard(packed.device());
+    auto out = at::zeros_like(packed);
+    interval_backward_kernel<<<offsets.numel()-1, shutter_tile*shutter_tile, 0, c10::cuda::getCurrentCUDAStream()>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(), state.data_ptr<float>(),
+        last.data_ptr<int>(), grad.data_ptr<float>(), out.data_ptr<float>(), h, w);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return out;
+}
+
+std::vector<at::Tensor> visibility_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,
+                                          int height, int width) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, height, width) == 1);
+    const c10::cuda::CUDAGuard guard(packed.device());
+    auto state = at::empty({height, width, 5}, packed.options());
+    auto last = at::empty({height, width}, offsets.options().dtype(at::kLong));
+    constexpr int tile = shutter_tile;
+    forward_kernel<false, false, false, true><<<offsets.numel() - 1, tile * tile, 0,
+                                             c10::cuda::getCurrentCUDAStream()>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(),
+        state.data_ptr<float>(), reinterpret_cast<int*>(last.data_ptr<int64_t>()), nullptr, nullptr,
+        width, height, (width + tile - 1) / tile, tile, 0.f);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return {state, last};
+}
+
+at::Tensor visibility_backward(at::Tensor packed, at::Tensor ids, at::Tensor offsets, at::Tensor state,
+                               at::Tensor last, at::Tensor grad, int height, int width) {
+    TORCH_CHECK(shutter_layers(packed, ids, offsets, height, width) == 1);
+    for (const auto& t : {state, last, grad})
+        TORCH_CHECK(t.device() == packed.device() && t.is_contiguous());
+    TORCH_CHECK(state.sizes() == at::IntArrayRef({height, width, 5}) &&
+                grad.sizes() == state.sizes() && last.sizes() == at::IntArrayRef({height, width}));
+    const c10::cuda::CUDAGuard guard(packed.device());
+    auto out = at::zeros_like(packed);
+    constexpr int tile = shutter_tile;
+    backward_kernel<false, false, false, true><<<offsets.numel() - 1, tile * tile, 0,
+                                              c10::cuda::getCurrentCUDAStream()>>>(
+        packed.data_ptr<float>(), ids.data_ptr<int>(), offsets.data_ptr<int>(), state.data_ptr<float>(),
+        reinterpret_cast<const int*>(last.data_ptr<int64_t>()), grad.data_ptr<float>(),
+        out.data_ptr<float>(), nullptr, nullptr,
+        width, height, (width + tile - 1) / tile, tile, 0.f);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return out;
+}
 
 std::vector<at::Tensor> shutter_forward(at::Tensor packed, at::Tensor ids, at::Tensor offsets,
                                         int height, int width, bool with_depth) {

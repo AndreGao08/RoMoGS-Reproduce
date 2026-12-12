@@ -3,8 +3,8 @@
 Static isotropic 3D Gaussians, linear RGB (red and cyan), black background,
 uniform exposure, no raster cutoffs. The idealized midpoint method gets the
 exact moving centers, freezes covariance and depth, then composites mean
-alphas once. Two controls isolate fixing only the order and averaging exact
-alphas before compositing. All numbers are synthetic scanline errors.
+alphas once. Dual transmission splits a single online ellipse into early
+and late alphas with a shared depth order. All errors are synthetic.
 """
 import argparse
 import json
@@ -18,7 +18,7 @@ if __name__ == "__main__" and not __package__:
 
 from romo_gs.geometry import opacity_compensation
 from romo_gs.shutter import shutter_moments
-from romo_gs.time_shutter import exposure_moments
+from romo_gs.time_shutter import exposure_moments, temporal_slope
 
 
 # (world x, z, standard deviation) in metres, followed by total camera
@@ -52,6 +52,15 @@ def alpha(row, x, precision, gain):
     return .85 * gain[..., None] * torch.exp(-.5 * precision[..., None] * delta.square())
 
 
+def dual_alpha(row, pixels, valid, xy, conic, a):
+    """Approximate the two half-exposures while preserving the online mean alpha."""
+    slope = temporal_slope(pixels, valid, conic)
+    offsets = torch.stack((row, torch.zeros_like(row)), -1) - xy[:, None]
+    q = (offsets * slope[:, None]).sum(-1).clamp(-1, 1)
+    d = torch.minimum(a, .999-a) * q
+    return torch.stack((a-d, a+d), 1)
+
+
 def compose(a, z):
     """Sort the two layers by camera depth independently at each time."""
     red = a[0]
@@ -77,11 +86,14 @@ def diagnose(scene, samples=4096):
         "fixed_order_only": compose(exact, mid_z),
         "mean_alpha_fixed_order": compose(exact.mean(1, keepdim=True), mid_z),
     }
-    for name, moments in (("online", exposure_moments(*nodes)),
-                          ("offline", shutter_moments(*nodes, True))):
+    for name, moments in (("single_transmission", exposure_moments(*nodes)),
+                          ("four_intervals", shutter_moments(*nodes, True))):
         xy, depth, _, conic, gain = moments
         a = alpha(row, xy[..., 0], conic[..., 0], gain)
         images[name] = compose(a.reshape(len(a), -1, len(row)), depth.reshape(len(a), -1))
+        if name == "single_transmission":
+            halves = dual_alpha(row, nodes[0], nodes[1], xy, conic, a)
+            images["dual_transmission"] = compose(halves, depth[:, None])
 
     errors = {k: (v - reference).abs().mean().item() for k, v in images.items()}
     result = {"rgb_mae": errors}

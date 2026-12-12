@@ -17,6 +17,16 @@ from romo_gs.stream_mapping import (DEPTH_RATIO, INITIAL_SWEEP_PX, OnlineMap, in
                                     shutter_ellipse, warmup, world_centers)
 
 
+def test_live_feature_budget_only_changes_feature_count():
+    from romo_gs.orb_frontend import orb_config
+
+    k, size = [400., 400., 150., 100.], (200, 300)
+    default = orb_config(k, size)
+    extra = orb_config(k, size, features=4400)
+    assert "ORBextractor.nFeatures: 4000" in default
+    assert extra == default.replace("nFeatures: 4000", "nFeatures: 4400")
+
+
 def test_mass_covariance_and_time_reversal():
     cov = torch.tensor([[2., -.3, 1.], [4., .25, .6]], dtype=torch.float64)
     opacity = torch.tensor([.5, .7], dtype=cov.dtype)
@@ -298,7 +308,17 @@ def test_held_out_prediction_precedes_later_updates_and_scoring(tmp_path, monkey
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA mapper required")
 def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
     pytest.importorskip("fused_ssim")
+    from romo_gs.cuda_renderer import extension
+
     warmup()
+    calls = []
+    # Count the actual tile builds and rasterizer launches, including seed prediction.
+    for name in ("swept_tiles", "visibility_forward", "intervals_forward", "shutter_forward", "forward"):
+        def count(*args, op=getattr(extension(), name), label=name):
+            calls.append(label)
+            return op(*args)
+        monkeypatch.setattr(extension(), name, count)
+    single_pass = ["swept_tiles", "visibility_forward"]
     stream = sample_capture(tmp_path)
     (stream.raw / UPDATES).write_text("3 3 1 .5 .2 0 0 0 0 1\n")
     model = OnlineMap(7, 3, stream.size)
@@ -308,6 +328,8 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
             model.update(obs)
     manifest = stream.finish()
     seq = load_native_sequence(manifest)
+    assert calls == single_pass * (len(seq.train_ids) * model.steps + len(seq.train_ids) - 1)
+    calls.clear()
     run = tmp_path / "map"
     model.save(run, manifest, dict(online_seconds=.25))
     source = run / ONLINE_DIR
@@ -318,6 +340,7 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
     initial = hashes()
     control = json.loads((source / "control.json").read_text())
     assert control["sweep_init"] == "image_structure_tensor"
+    assert control["shutter_intervals"] == 1 and control["transmissions"] == 2
     assert control["initial_sweep_px"] == INITIAL_SWEEP_PX
     raw = load_splats(source, "cpu")
     assert len(raw["means"]) == 3*32*32
@@ -351,7 +374,11 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ba, "render_training", check_init)
     summary = refine(seq, manifest, run, 4)
-    assert json.loads((run / "control.json").read_text())["loss_reductions"] == [8, 4, 2, 1]
+    assert calls == ["swept_tiles", "intervals_forward"] * 4
+    offline = json.loads((run / "control.json").read_text())
+    assert offline["loss_reductions"] == [8, 4, 2, 1]
+    assert offline["shutter_intervals"] == offline["transmissions"] == 4
+    assert offline["shared_depth_order"]
     assert summary["online_seconds"] == .25 and summary["mapping_seconds"] > .25
     assert summary["initial_gaussians"] == len(raw["means"]) and set(seen) == set(seq.train_ids)
     assert hashes() == initial
@@ -499,7 +526,10 @@ def test_online_adam_matches_torch(betas, eps, rates):
             if step < 32:
                 g[::2].zero_()
             x.grad = ref.grad = g
-        online.step()
+        factor = min(1., .1 + 2.5 * (63 - step) / 64)
+        for group, rate in zip(reference.param_groups, rates, strict=True):
+            group["lr"] = rate * factor
+        online.step(factor)
         reference.step()
     assert online.steps == 64
     for i, (x, ref) in enumerate(zip(xs, refs)):

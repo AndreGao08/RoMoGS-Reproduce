@@ -11,7 +11,7 @@ import torch
 
 from .geometry import Camera
 from .mapping_io import EXPOSURE_SECONDS, write_json
-from .orb_frontend import FPS, orb_config, read_schedule
+from .orb_frontend import FEATURES, FPS, orb_config, read_schedule
 from .protocol import FRAME_COUNT, TEST_IDS, TRAIN_IDS
 from .sequence import Observation, rgb_image, verify_tracking_only_holdout
 
@@ -19,7 +19,7 @@ from .sequence import Observation, rgb_image, verify_tracking_only_holdout
 UPDATES = "orb_poses.tsv.updates.tsv"
 # Keep the asynchronous local mapper from receiving a burst at startup or
 # immediately after held-out frames. Sensor timestamps still advance at 30 Hz.
-MIN_WALL_INTERVAL_MS = 65
+MIN_WALL_INTERVAL_MS = 72
 
 
 @dataclass(frozen=True)
@@ -51,10 +51,10 @@ def replay(raw, images):
 
 
 @contextmanager
-def live(raw, images, k, size, tracker, vocabulary, bootstrap):
+def live(raw, images, k, size, tracker, vocabulary, bootstrap, *, features=FEATURES):
     raw.mkdir(parents=True)
     config, schedule = raw / "camera.yaml", raw / "frames.tsv"
-    config.write_text(orb_config(k, size))
+    config.write_text(orb_config(k, size, features=features))
     schedule.write_text("".join(f"{i}\t{i / FPS:.9f}\t{p}\n" for i, p in enumerate(images)))
     poses, points = raw / "orb_poses.tsv", raw / "orb_landmarks.tsv"
     cmd = [tracker, vocabulary, config, schedule, poses, points, "--stream",

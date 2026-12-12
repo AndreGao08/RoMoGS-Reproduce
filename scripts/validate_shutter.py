@@ -1,7 +1,8 @@
 """Re-render the blurred training views with the saved cameras and shutters.
 
-For time shutters, compare a sharp view, a single exposure ellipse and
-four depth-sorted intervals on the same learned path. The linear_only
+For time shutters, compare a sharp view, a single exposure ellipse,
+the snapshot's single-pass approximation and four independently sorted
+intervals on the same learned path. The linear_only
 control drops the MLP residual in the snapshot's own renderer. Historical snapshots
 keep their original sharp, ellipse and analytic chord comparison. These
 are frozen training-image scores, not sharp-view generalization metrics.
@@ -24,7 +25,7 @@ from romo_gs.ode import ODEConfig
 from romo_gs.protocol import SCENES
 from romo_gs.render import tile_lists
 from romo_gs.shutter import render_ode
-from romo_gs.stream_mapping import project_shutter
+from romo_gs.stream_mapping import project_shutter, render_visibility
 from romo_gs.time_shutter import TimeShutter, exposure_moments
 
 
@@ -78,6 +79,8 @@ def predictions(splats, colors, view, ticks, movement, shutter, replay):
         return rasterize(projection, tiles, view.height, view.width, exposure, mode, 5, None, COLOR_TRANSFER).rgb
 
     def render_time(poses, model):
+        if model in ("dual", "shared"):
+            return render_visibility(splats, colors, poses, view, intervals=model == "shared")[0].rgb
         if model == "ellipse":
             return composite(time_ellipse(splats, colors, poses, view))
         if model != "layered":
@@ -94,6 +97,8 @@ def predictions(splats, colors, view, ticks, movement, shutter, replay):
     else:
         poses = time_poses(shutter, movement, view)
         yield "ellipse", render_time(poses, "ellipse")
+        if replay in ("dual", "shared"):
+            yield replay, render_time(poses, replay)
         yield "layered", render_time(poses, "layered")
         # Keep the optimized linear sweep and midpoint. Only remove the MLP term.
         sweep = means.new_tensor(movement["condition_code"][:6])
@@ -115,7 +120,11 @@ def score(folder, manifest, sequence):
     if control.get("exposure_model") == "time_shutter":
         shutter = TimeShutter.load(folder, means.device).eval()
         replay = {"stream": "ellipse", "refine": "layered"}[control["trainer"]]
-        if control["shutter_intervals"] != (1 if replay == "ellipse" else 4):
+        if control.get("transmissions", 1) == 2:
+            replay = "dual"
+        if control.get("shared_depth_order"):
+            replay = "shared"
+        if control["shutter_intervals"] != (4 if replay in ("shared", "layered") else 1):
             raise ValueError("Unexpected shutter interval count")
     ticks = torch.arange(-2, 3, device=means.device)[:, None] * .25
     frames = []

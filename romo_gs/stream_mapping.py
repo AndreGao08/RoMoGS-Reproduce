@@ -13,7 +13,9 @@ from .geometry import SH0, se3_exp, shutter_ellipse, so3_exp
 from .losses import fused_photometric
 from .mapping_io import ONLINE_DIR, write_json
 from .protocol import FRAME_COUNT, TRAIN_IDS
-from .time_shutter import TimeShutter
+from .relocalize import Recovery
+from .shutter import shutter_moments
+from .time_shutter import TimeShutter, temporal_slope
 
 
 INITIAL_POINTS = 14000
@@ -98,6 +100,54 @@ def project_shutter(rotation, center, intrinsics, height, width, ticks, motion,
     return (pixels[:, 2].contiguous(), conic, sweep, z, a, rgb, bound), pixels
 
 
+def pack_visibility(nodes, opacities, rgb):
+    """One ellipse and a two-component temporal slope per splat."""
+    xy, z, cov, conic, gain = exposure_moments_cuda(*nodes)
+    a = opacities.sigmoid() * gain
+    with torch.no_grad():
+        z = torch.where(a >= 1/255, z, 0.)
+        r2 = (2*(255*a).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
+        bound = cov * (r2[:, None] / 3.5**2)
+    h = temporal_slope(nodes[0], nodes[1], conic)
+    packed = torch.cat((xy, conic, h, a[:, None], rgb.clamp_min(0)), dim=1)
+    return packed, xy.detach(), z, bound
+
+
+def pack_intervals(nodes, opacities, rgb):
+    """Keep all four interval ellipses in one record with one depth key."""
+    xy, z, cov, conic, gain = shutter_moments(*nodes, antialias=True)
+    a = opacities.sigmoid()[:, None] * gain
+    layers = torch.cat((xy, conic, a[..., None]), -1)
+    packed = torch.cat((layers.flatten(1), rgb.clamp_min(0)), -1)
+    with torch.no_grad():
+        depth = z.sum(1) / (z > 0).sum(1).clamp_min(1)
+        keep = a >= 1/255
+        depth = torch.where(keep.any(1), depth, 0.)
+        # Enclose the union of the four supports in a single tile bound.
+        r2 = (2*(255*a).clamp_min(1.).log()).clamp(max=3.5**2)
+        radius = (cov[..., ::2] * r2[..., None]).clamp_min(0.).sqrt()
+        low = torch.where(keep[..., None], xy - radius, torch.inf).amin(1)
+        high = torch.where(keep[..., None], xy + radius, -torch.inf).amax(1)
+        center = torch.where(depth[:, None] > 0, (low + high)*.5, 0.)
+        # A circumscribed ellipse passes through all four corners of the box.
+        xx, yy = ((high - low).clamp_min(.01).square() * (.5 / 3.5**2)).unbind(1)
+        bound = torch.stack((xx, torch.zeros_like(xx), yy), 1)
+    return packed, center, depth, bound
+
+
+def render_visibility(splats, rgb, poses, view, *, intervals=False):
+    """Offline BA and diagnostic replays share one sort and one traversal."""
+    h, w = view.height, view.width
+    nodes = project_shutter_nodes(splats["means"], splats["quats"], splats["scales"].exp(),
+                                  *poses, view.intrinsics, h, w)
+    pack = pack_intervals if intervals else pack_visibility
+    packed = pack(nodes, splats["opacities"], rgb)
+    tiles = ((h + 7) // 8) * ((w + 7) // 8)
+    edges = torch.arange(tiles + 1, device=rgb.device) << 32
+    result = render_ellipses(*packed, edges, h, w, details=True)
+    return result, nodes[0]
+
+
 def projection_graph(splats, height, width, shutter, pivot, bases, owners):
     """Capture motion, fixed-size projection and their VJP. Tile lists remain dynamic."""
     class Project(torch.nn.Module):
@@ -111,14 +161,7 @@ def projection_graph(splats, height, width, shutter, pivot, bases, owners):
             rb, tb = se3_exp(self.shutter(code) * exposed)
             nodes = project_shutter_nodes(means, quats, scales.exp(), rotation @ rb, center + tb @ rotation.T,
                                           intrinsics, height, width)
-            xy, z, cov, conic, gain = exposure_moments_cuda(*nodes)
-            a = opacities.sigmoid() * gain
-            with torch.no_grad():
-                z = torch.where(a >= 1/255, z, 0.)
-                r2 = (2*(255*a).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
-                bound = cov * (r2[:, None] / 3.5**2)
-            packed = torch.cat((xy, conic, torch.zeros_like(xy), a[:, None], rgb.clamp_min(0)), dim=1)
-            return packed, xy.detach(), z, bound
+            return pack_visibility(nodes, opacities, rgb)
 
     ref = splats["rays"]
     on, off = ref.new_ones(()), ref.new_zeros(())
@@ -202,9 +245,9 @@ class OnlineAdam:
         self.steps = 0
 
     @torch.no_grad()
-    def step(self):
+    def step(self, factor=1.):
         gradients = [p.grad.contiguous() for p in self.params]
-        extension().online_adam(self.params, gradients, self.first, self.second, self.rates,
+        extension().online_adam(self.params, gradients, self.first, self.second, [rate * factor for rate in self.rates],
                                 self.steps + 1, *self.betas, self.eps)
         self.steps += 1
         for p in self.params:
@@ -230,6 +273,7 @@ class OnlineMap:
         self.rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
         self.shutter = TimeShutter().cuda()
+        self.recovery = Recovery()
         self.frames = {}
         self.original = {}
         self.relatives = {}
@@ -256,6 +300,7 @@ class OnlineMap:
         if obs.index in self.frames or len(self.frames) >= len(TRAIN_IDS) or obs.reference is not None:
             raise ValueError("Expected a new blurred training observation")
         self.original[obs.index] = obs.camera
+        obs = self.recovery(obs, self.bases)
         view = update_bases(self.bases, self.relatives, obs)
         if not self.frames:
             self.pivot.copy_(((obs.landmarks[:, :3] - view.center) @ view.rotation[:, 2]).median())
@@ -286,8 +331,10 @@ class OnlineMap:
             v, ref, params, opt = self.frames[i]
             pred = self.render(v, params).permute(2, 0, 1)[None].contiguous()
             fused_photometric(pred, ref).backward()
-            self.optimizer.step()
-            opt.step()
+            # End each frame with smaller map and camera updates to limit replay jitter.
+            decay = min(1., .1 + 2.5 * (self.steps - step - 1) / self.steps)
+            self.optimizer.step(decay)
+            opt.step(decay)
 
     @torch.no_grad()
     def sharp(self, view, *, transfer=False):
@@ -323,7 +370,8 @@ class OnlineMap:
             for i, (v, _, (pose, _), _) in self.frames.items()]})
         write_json(dest / "control.json", dict(
             trainer="stream", exposure_model="time_shutter", seed=self.seed, steps=self.steps,
-            shutter_intervals=1, field_lr=FIELD_LR,
+            shutter_intervals=1, transmissions=2, field_lr=FIELD_LR,
+            recovered_training_slots=self.recovery.recovered, final_step_lr_factor=.1,
             center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
             relative_to="latest_visible_training_keyframe", pose_lr=POSE_LR, sweep_lr=SWEEP_LR,
             sweep_init="image_structure_tensor", initial_sweep_px=INITIAL_SWEEP_PX,

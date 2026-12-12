@@ -49,6 +49,10 @@ Tensors moments_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
                          Optional, Optional, Optional, Optional, Optional);
 Tensors shutter_forward(Tensor, Tensor, Tensor, int, int, bool);
 Tensor shutter_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
+Tensors visibility_forward(Tensor, Tensor, Tensor, int, int);
+Tensor visibility_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
+Tensors intervals_forward(Tensor, Tensor, Tensor, int, int);
+Tensor intervals_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, int, int);
 void online_adam(const Tensors&, const Tensors&, const Tensors&, const Tensors&,
                  const std::vector<double>&, int64_t, double, double, double);
 
@@ -58,6 +62,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("moments_backward", &moments_backward);
     module.def("shutter_forward", &shutter_forward);
     module.def("shutter_backward", &shutter_backward);
+    module.def("visibility_forward", &visibility_forward);
+    module.def("visibility_backward", &visibility_backward);
+    module.def("intervals_forward", &intervals_forward);
+    module.def("intervals_backward", &intervals_backward);
     using pybind11::arg;
     module.def("ode_project_forward", &ode_project_forward);
     module.def("shutter_nodes_forward", &shutter_nodes_forward);

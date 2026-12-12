@@ -64,13 +64,34 @@ class _Composite(torch.autograd.Function):
         return value, None, None, None, None, None, None, None, None
 
 
-def render_ellipses(packed, xy, z, bound, edges, height, width):
-    """Encoded RGB only. The shutter is already included in each ellipse."""
+class _Visibility(torch.autograd.Function):
+    """One sorted traversal for either a compressed ellipse or four intervals."""
+    @staticmethod
+    def forward(ctx, packed, ids, offsets, height, width):
+        ctx.intervals = packed.shape[1] == 27  # four (xy, conic, peak) records and shared RGB
+        op = extension().intervals_forward if ctx.intervals else extension().visibility_forward
+        state, last = op(packed, ids, offsets, height, width)
+        ctx.save_for_backward(packed, ids, offsets, state, last)
+        ctx.size = height, width
+        return state
+
+    @staticmethod
+    def backward(ctx, gradient):
+        op = extension().intervals_backward if ctx.intervals else extension().visibility_backward
+        grad = op(*ctx.saved_tensors, gradient.contiguous(), *ctx.size)
+        return grad, None, None, None, None
+
+
+def render_ellipses(packed, xy, z, bound, edges, height, width, *, details=False):
+    """One tile list per frame. Return coverage and active IDs when fitting density."""
     # The tile kernel ignores the speed input at zero exposure.
     keys, ids = extension().swept_tiles(xy, xy, z, bound, 0., height, width, 8, 3.5)
     offsets = torch.searchsorted(keys, edges, out_int32=True)
-    state = _Composite.apply(packed, ids, offsets, packed.new_empty(0),
-                             (height, width, 8), 0., False, None, None)
+    state = _Visibility.apply(packed, ids, offsets, height, width)
+    if details:
+        visible = torch.zeros_like(z, dtype=torch.bool)
+        visible[ids] = True
+        return Render(state[..., :3], 1 - state[..., 3:].mean(-1), visible)
     return state[..., :3]
 
 

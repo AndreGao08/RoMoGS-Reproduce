@@ -1,19 +1,26 @@
 # Native ORB-SLAM3 + RoMo-GS
 
-**The tracker places the camera at the middle of the exposure. A small network predicts six rates from normalized time and a per-frame code.** Integrating those rates gives five poses. Both stages reproject the Gaussians at all five poses. Online mapping collapses four intervals to one ellipse and one depth per Gaussian. Offline photometric BA continues from the saved map, poses and network, compositing each interval separately before averaging the colors. Zero exposure gives a sharp view.
+**Integrate visibility during one front-to-back traversal.** ORB-SLAM3 initializes the exposure midpoint. A small network predicts six rates from normalized time and a per-frame code. Simpson integration gives five camera poses. The renderer projects each Gaussian at those poses and sorts it once by mean depth. At each pixel it accumulates a single RGB value and tracks how much light gets through at different times.
 
-[中文方法、遮挡实验与复现](docs/time-shutter.zh.md) · [Live tracker](romo_gs/orb_stream.py) · [Motion](romo_gs/time_shutter.py) · [Online](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py) · [Earlier pipeline and visual examples](docs/pipeline.zh.md)
+- **Online** compresses motion into one ellipse with a direction that distinguishes early and late coverage. Two transmittances share one footprint evaluation.
+- **Offline** continues the same map, poses and network with photometric BA. It keeps four interval ellipses and updates four transmittances inside the same sorted traversal. Both stages output sharp views at zero exposure.
+
+One pass refers to each forward render. A mapped training frame triggers 42 single-view updates including replay, plus a seed prediction after the first frame.
+
+[中文方法和实验](docs/visibility.zh.md) · [Live tracker](romo_gs/orb_stream.py) · [Motion](romo_gs/time_shutter.py) · [Online](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py) · [CUDA](romo_gs/cuda/rasterize.cu)
 
 ## Measured performance
 
-The [48-step run](docs/validation/time-shutter-results.md) on a 4090 D and i9-14900KF processed five 600 × 400 Deblur-NeRF sequences with live ORB. Throughput was 13.01 input FPS and **10.87 mapped FPS** including tracking and synchronization. P95 was 105.2 ms. A separate run reached 11.28 mapped FPS. Each sequence has 34 inputs. These are average throughputs, with setup, scoring and export excluded. The tracker waits at least 65 ms between deliveries to allow local mapping to keep up, including after held-out frames. The wait is timed. Image timestamps remain unchanged. Earlier runs without this spacing lost the active map on Tanabata.
+The [paired run](docs/validation/visibility-results.md) used an RTX 4090 D and i9-14900KF on five 600 × 400 Deblur-NeRF sequences with live ORB. The online stage took 12.83 seconds for 170 inputs and 142 mapped frames. This gives **13.25 input FPS and 11.07 mapped FPS**. Scene averages ranged from 10.75 to 11.45 mapped FPS. P95 was 136.3 ms and 23 of 170 intervals exceeded 100 ms. The timed loop includes tracking, its minimum 72 ms delivery spacing, mapping, at-arrival rendering and synchronization. Setup, export, scoring and offline BA are excluded.
 
-| Snapshot | Native ORB PSNR | Transferred correction PSNR | Test-fitted PSNR | Cumulative seconds / scene |
-|---|---:|---:|---:|---:|
-| Online, 48 steps | 19.406 | 21.873 | 24.146 | 2.61 |
-| Offline, 3,000 additional steps | 19.574 | 23.533 | 26.941 | 22.22 |
+| Snapshot | Native PSNR | Transfer PSNR | Fitted PSNR | Fitted SSIM | Fitted LPIPS | Cumulative s / scene |
+|---|---:|---:|---:|---:|---:|---:|
+| Online, 42 updates | 19.568 | 23.136 | 25.133 | 0.798 | 0.224 | 2.57 |
+| Offline, 12,000 additional updates | 19.400 | 24.519 | 28.151 | 0.890 | 0.082 | 140.39 |
 
-At arrival, the live map achieved 18.981 dB. Frozen scores cover frames 8, 16, 24 and 32, averaged equally across scenes. Transfer uses a later training camera. Fitting uses the test RGB itself for alignment. Only the at-arrival score measures causal predictions. [Full evaluation protocol](docs/time-shutter.zh.md)
+The **at-arrival** score was 19.103 dB, 0.578 SSIM and 0.337 LPIPS. Only this prediction uses the map available at the time of each test frame. The table uses frozen maps after all training frames. Transfer needs a later training camera. Fitted scores use the same sharp test image for both pose alignment and scoring. The tracker sees all inputs. Mapping losses and training pose recovery use blurred training frames only. Frame 0 lacks an ORB pose in each scene, leaving 20 of 25 test views. Scores weight the four available views within each scene and then weight scenes equally.
+
+See [matched input controls and limitations](docs/visibility.zh.md) and the [previous time-only run](docs/validation/time-shutter-results.md). The paired run used 4,000 ORB features. Two fresh repeats lost the active map on Tanabata at frame 21. Two five-scene runs with `--orb-features 4400` completed at 10.86 and 10.73 mapped FPS with 25.092 and 24.995 dB fitted PSNR. This setting can still lose tracking. Replay of the original packets scored 25.156 dB. Replay timing excludes tracking.
 
 ## Quick start
 
@@ -33,26 +40,27 @@ export PYTHONPATH="$PWD:$PWD/.local-deps:$ROMO_VENDOR_DIR/fused-ssim${PYTHONPATH
 </details>
 
 ```bash
-# Live tracking, 48 updates per mapped frame, only the online snapshot.
+# Live tracking, 42 updates per mapped frame, only the online snapshot.
 scripts/run_orb_romo.sh --stream --output outputs/my-live-run
 
 # Continue the same map. The online snapshot is immutable.
-scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-steps 3000
+scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-steps 12000
 
 # Or collect, refine and score both snapshots in one command.
-scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 3000
+scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 12000
 
 # Optional larger budget. Recheck throughput on your machine.
 scripts/run_orb_romo.sh --stream --steps 56 --output outputs/my-56-run --refine-steps 10000
 
-# Compare 48 and 56 updates with exactly the same ORB inputs. Replay excludes tracking.
+# Compare 42 and 56 updates with exactly the same ORB inputs. Replay excludes tracking.
 scripts/run_orb_romo.sh --stream --captures outputs/my-live-run --steps 56 --output outputs/my-replay
 
-# Optional diagnostic in the configured environment. Writes one small JSON file.
+# Optional diagnostics in the configured environment.
 python -m scripts.validate_shutter outputs/my-paired-run
+python -m scripts.visibility_ablation outputs/my-paired-run --stride 10
 ```
 
-Each frame starts at the **current TrackMonocular return** in ORB coordinates. The stream retains that original pose. If local BA revises an earlier training keyframe, its replay camera and all Gaussian centers initialized from that view follow the new pose. Other training frames follow the latest available training keyframe through a fixed relative transform until they receive a keyframe pose of their own. The centers use source-camera rays and log depth until export. The tracker skips uninitialized visits and the mapper stops on loss of its active map. The existing [ORB-SLAM3 patches](scripts/orb/README.md) provide frame snapshots and calibrated two-view initialization, the latter disabled for Cozy2Room.
+Each frame starts at the **current TrackMonocular return** in ORB coordinates. The stream retains that original pose. When tracking support drops, [sparse LK and PnP](romo_gs/relocalize.py) can initialize a training camera from earlier blurred views. Accepted corrections keep the seed rays and depths and ignore later promotion of that camera. If the mapper accepts a revision of an earlier training keyframe, its replay camera and all Gaussian centers initialized from that view follow the new pose. Other training frames follow the latest available training keyframe through a fixed relative transform until a new pose is accepted. The centers use source-camera rays and log depth until export. The tracker skips uninitialized visits and the mapper stops on loss of its active map. The existing [ORB-SLAM3 patches](scripts/orb/README.md) provide frame snapshots and calibrated two-view initialization, the latter disabled for Cozy2Room.
 
 Tracking sees every input, including the test frames. Only covered blurred training images enter the photometric loss. The stream never reads a final EuRoC trajectory or uses full-sequence triangulation. Native scores use the original test cameras. Fitted scores use the same test image for camera optimization and scoring, with the map frozen.
 
@@ -69,7 +77,7 @@ We ran each budget live on an RTX 4090 D and i9-14900KF at 600 × 400. Each run 
 | **52** | 13.16 | **10.99** | 10.56–11.36 | 115.1 | 18.877 / 0.564 / 0.333 |
 | 56 | 12.15 | 10.15 | 9.95–10.47 | 120.9 | 19.596 / 0.594 / 0.302 |
 
-**At arrival** the mapper renders at the original ORB camera from the preceding training frames. The tracker has seen the current image. Scores are computed after mapping. The default 52 updates kept all five scenes above 10 mapped FPS. Of the 142 mapping intervals, 21 exceeded 100 ms.
+**At arrival** the mapper renders at the original ORB camera from the preceding training frames. The tracker has seen the current image. Scores are computed after mapping. The earlier default of 52 updates kept all five scenes above 10 mapped FPS. Of the 142 mapping intervals, 21 exceeded 100 ms.
 
 **After the sequence** we freeze the online map and refine a copy for 10,000 steps of global photometric BA. Each online and offline pair shares the same tracking data. The two budgets used independent live captures. [Replaying each capture with the other budget](docs/stream-method.zh.md) showed that four extra updates changed at-arrival PSNR by less than 0.02 dB and improved fitted PSNR by 0.09 and 0.15 dB.
 
@@ -82,7 +90,7 @@ We ran each budget live on an RTX 4090 D and i9-14900KF at 600 × 400. Each run 
 
 Frame 0 lacks a direct pose in every scene. We average frames 8, 16, 24 and 32 within each scene and weight scenes equally. Transfer uses the corrections of both neighboring training cameras, including a later one. The last quality column uses the same sharp test image to align the camera and score it. The [published RoMo-GS and BAD-Gaussians results](https://arxiv.org/html/2610.24605v1#S4.T1) are online and offline references. Differences in test coverage and camera handling limit direct comparison.
 
-On the [default frozen online map](docs/validation/shutter52-train.json), modeling the shutter raises PSNR against blurred training RGB from 24.001 to 28.735 dB. The frozen offline map scores 36.768 dB with the integral and 34.242 dB with the ellipse. [The second capture](docs/validation/shutter56-train.json) uses the same diagnostic.
+On the [historical frozen online map](docs/validation/shutter52-train.json), modeling the shutter raises PSNR against blurred training RGB from 24.001 to 28.735 dB. The frozen offline map scores 36.768 dB with the integral and 34.242 dB with the ellipse. [The second capture](docs/validation/shutter56-train.json) uses the same diagnostic.
 
 ## Additional ODE trainers and historical depth experiments
 

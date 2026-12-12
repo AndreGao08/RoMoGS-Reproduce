@@ -36,7 +36,7 @@ def test_time_pose_replay_uses_the_midpoint_and_applies_each_rate_once(tmp_path)
         time_poses(shutter, row, camera)
 
 
-@pytest.mark.parametrize("model", ["ellipse", "layered"])
+@pytest.mark.parametrize("model", ["ellipse", "layered", "dual", "shared"])
 def test_linear_only_keeps_the_trained_renderer_and_sweep(tmp_path, monkeypatch, model):
     from types import SimpleNamespace
 
@@ -70,14 +70,21 @@ def test_linear_only_keeps_the_trained_renderer_and_sweep(tmp_path, monkeypatch,
         assert not config.ode_midpoint and view.antialias
         return SimpleNamespace(rgb="layered"), None
 
+    def visibility(splats, colors, poses, view, *, intervals):
+        name = "shared" if intervals else "dual"
+        calls.append((name, poses[1]))
+        return SimpleNamespace(rgb=name), None
+
     monkeypatch.setattr(replay, "project_shutter", chord)
     monkeypatch.setattr(replay, "project_shutter_nodes", project)
     monkeypatch.setattr(replay, "render_ode", layered)
+    monkeypatch.setattr(replay, "render_visibility", visibility)
     monkeypatch.setattr(replay, "rasterize", lambda proj, tiles, h, w, exposure, *args: SimpleNamespace(rgb=exposure))
     args = (splats, torch.ones(1, 3), view, ticks, row)
     assert dict(replay.predictions(*args, None, None)) == {"sharp": 0., "ellipse": 0., "integral": 1.}
     images = dict(replay.predictions(*args, shutter, model))
     assert images["linear_only"] == images[model]
-    assert [name for name, _ in calls] == ["ellipse", "layered", model]
-    for (_, centers), rate in zip(calls, [.48, .48, .4], strict=True):
+    expected = ["ellipse", model, "layered"] if model in ("dual", "shared") else ["ellipse", "layered"]
+    assert [name for name, _ in calls] == [*expected, model]
+    for (_, centers), rate in zip(calls, [*[.48]*len(expected), .4], strict=True):
         torch.testing.assert_close(centers, ticks * torch.tensor([rate, 0., 0.]))

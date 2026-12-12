@@ -1,5 +1,7 @@
 # 一条曝光轨迹，两种渲染预算
 
+> 本文记录 f484c67 版的 Online 单透射与 Offline 四段合成。当前两阶段共用[单遍曝光可见性](visibility.zh.md)。复现实验时请使用对应版本。
+
 **一个像素在曝光期间有多久能看见背景？** 相机运动会改变每个高斯的位置、形状和可见性。Online 用一次排序和合成近似整段曝光，Offline 从同一张地图继续，对四段分别处理遮挡。两者都从训练图像的模糊外观反推清晰地图，输出清晰视角时把曝光设为零。
 
 [运行命令](#复现) · [逐场景指标](validation/time-shutter-results.md) · [轨迹](../romo_gs/time_shutter.py) · [在线建图](../romo_gs/stream_mapping.py) · [离线 BA](../romo_gs/refine.py)

@@ -75,3 +75,16 @@ def exposure_moments(pixels, valid, z, cov):
     xx, xy0, yy = base.unbind(-1)
     gain = opacity_compensation(base) * ((xx*yy-xy0*xy0).clamp_min(1e-8) / det).sqrt()
     return xy, depth, spread, conic, gain * (n[:, 0] / 4)
+
+
+def temporal_slope(pixels, valid, conic):
+    """Least-squares predictor of the signed shutter half from a pixel offset.
+
+    With equal half weights, Cov(pixel, sign(time)) is half the difference
+    of the two half centroids. Fall back to the pooled ellipse for clipped paths.
+    """
+    delta = ((pixels[:, 4] - pixels[:, 0]) + 2 * (pixels[:, 3] - pixels[:, 1])) * .125
+    x, y = delta.unbind(1)
+    xx, xy, yy = conic.unbind(1)
+    h = torch.stack((xx*x + xy*y, xy*x + yy*y), -1)
+    return torch.where(valid.all(1, keepdim=True), h, 0.)

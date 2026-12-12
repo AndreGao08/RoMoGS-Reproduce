@@ -12,8 +12,13 @@ from scipy.spatial.transform import Rotation
 
 from .protocol import FRAME_COUNT, TEST_IDS, TRAIN_IDS
 
+FPS = 30.
+FEATURES = 4000
+FAST_THRESHOLD = 12
+MIN_FAST = 5
 
-def orb_config(intrinsics, size, *, fps=None):
+
+def orb_config(intrinsics, size, *, fps=None, features=FEATURES):
     fx, fy, cx, cy = intrinsics
     height, width = size
     return f"""%YAML:1.0
@@ -32,7 +37,7 @@ Camera.height: {height}
 Camera.fps: {int(FPS if fps is None else fps)}
 Camera.RGB: 0
 
-ORBextractor.nFeatures: {FEATURES}
+ORBextractor.nFeatures: {features}
 ORBextractor.scaleFactor: 1.2
 ORBextractor.nLevels: 8
 ORBextractor.iniThFAST: {FAST_THRESHOLD}
@@ -48,12 +53,6 @@ Viewer.ViewpointY: -0.7
 Viewer.ViewpointZ: -1.8
 Viewer.ViewpointF: 500.0
 """
-
-
-FPS = 30.
-FEATURES = 4000
-FAST_THRESHOLD = 12
-MIN_FAST = 5
 
 
 def write_json(path, data):

@@ -1,7 +1,8 @@
 """Separate changes in depth order, footprint and transmission on frozen maps.
 
 A CPU diagnostic on a regular pixel grid. Use the same four sub-exposure
-ellipses in all compositing controls. No training, RGB target or GT camera.
+ellipses in the compositing controls. Also compare both single-ellipse
+approximations to the four-interval output. No training, RGB target or GT camera.
 """
 import argparse
 from dataclasses import replace
@@ -18,7 +19,7 @@ from romo_gs.mapping_io import ONLINE_DIR, load_native_sequence, write_json
 from romo_gs.metrics import average
 from romo_gs.protocol import SCENES
 from romo_gs.shutter import shutter_moments
-from romo_gs.time_shutter import TimeShutter
+from romo_gs.time_shutter import TimeShutter, exposure_moments, temporal_slope
 from scripts.validate_shutter import time_poses
 
 
@@ -71,16 +72,34 @@ def compare(nodes, opacity, colors, width, height, stride):
     mid_z = z[:, 2:3].numpy()
     moments = shutter_moments(*nodes, True)
     px, ids, a = sparse_alpha(moments, opacity, size, stride)
-    dynamic = composite(px, ids, a, moments[1].numpy()[ids], colors, count)
+    depth = moments[1].numpy()[ids]
+    dynamic = composite(px, ids, a, depth, colors, count)
+    mean_z = depth.sum(1, keepdims=True) / (depth > 0).sum(1, keepdims=True).clip(min=1)
+    shared = composite(px, ids, a, mean_z, colors, count)
     fixed = composite(px, ids, a, mid_z[ids], colors, count)
     merged = composite(px, ids, a.mean(1, keepdims=True), mid_z[ids], colors, count)
     halves = composite(px, ids, a.reshape(len(px), 2, 2).mean(2), mid_z[ids], colors, count)
     frozen = shutter_moments(xy, valid, z, cov[:, 2:3].expand_as(cov), True)
     px, ids, a = sparse_alpha(frozen, opacity, size, stride)
     fixed_cov = composite(px, ids, a, mid_z[ids], colors, count)
+    # One common ellipse, support and depth. Vary only the temporal split.
+    ellipse = exposure_moments(*nodes)
+    center, depth, _, conic, _ = ellipse
+    px, ids, a = sparse_alpha([v[:, None] for v in ellipse], opacity, size, stride)
+    common_z = depth.numpy()[ids, None]
+    single = composite(px, ids, a, common_z, colors, count)
+    y, x = np.divmod(px, size[0])
+    offset = np.stack((x, y), 1)*stride + stride//2 - center.numpy()[ids]
+    slope = temporal_slope(xy, valid, conic).numpy()[ids]
+    q = (offset * slope).sum(1, keepdims=True).clip(-1., 1.)
+    d = np.minimum(a, .999-a) * q
+    dual = composite(px, ids, np.concatenate((a-d, a+d), 1), common_z, colors, count)
     return dict(order=float(np.abs(dynamic - fixed).mean()),
                 footprint=float(np.abs(fixed - fixed_cov).mean()),
                 two_halves=float(np.abs(fixed - halves).mean()),
+                single_vs_four=float(np.abs(single - dynamic).mean()),
+                dual_vs_four=float(np.abs(dual - dynamic).mean()),
+                shared_vs_four=float(np.abs(shared - dynamic).mean()),
                 temporal_alpha=float(np.abs(fixed - merged).mean()))
 
 

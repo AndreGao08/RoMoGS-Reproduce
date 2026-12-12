@@ -5,7 +5,16 @@ import torch
 
 from romo_gs.geometry import Camera
 from romo_gs.stream_mapping import projection_graph
-from romo_gs.time_shutter import TimeShutter, exposure_moments
+from romo_gs.time_shutter import TimeShutter, exposure_moments, temporal_slope
+
+
+def test_temporal_slope_uses_both_axes_and_falls_back_for_clipping():
+    centers = torch.tensor([[[1., 0.], [2., 1.], [3., 2.], [6., 3.], [9., 4.]]]).expand(2, 5, 2)
+    conic = torch.tensor([[2., -.5, 1.]]).expand(2, 3)
+    valid = torch.ones((2, 5), dtype=torch.bool)
+    valid[1, -1] = False
+    # Half-centroids differ by (4, 2). Multiply half of that by the inverse covariance.
+    torch.testing.assert_close(temporal_slope(centers, valid, conic), torch.tensor([[3.5, 0.], [0., 0.]]))
 
 
 def test_axial_motion_has_the_correct_time_average_even_at_zero_screen_displacement():

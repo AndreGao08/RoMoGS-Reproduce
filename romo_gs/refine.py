@@ -19,7 +19,7 @@ from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
 from .ode import ODEConfig, residual_penalty
 from .render import tile_lists
 from .shutter import render_ode
-from .stream_mapping import midpoint, project_shutter, w2c
+from .stream_mapping import midpoint, project_shutter, render_visibility, w2c
 from .time_shutter import TimeShutter
 
 CAP = 300000
@@ -37,8 +37,9 @@ def image_reduction(progress):
 
 class CameraBA:
     """An online midpoint, a local pose correction and per-frame shutter parameters."""
-    def __init__(self, obs, record, motion, pivot, anchor, *, time_shutter=False):
+    def __init__(self, obs, record, motion, pivot, anchor, *, time_shutter=False, visibility=False):
         self.index = obs.index
+        self.visibility = visibility
         self.pivot = pivot
         view = obs.camera
         pose = view.center.new_tensor(record["pose"])
@@ -86,6 +87,8 @@ def render_training(splats, camera, trajectory, degree):
         # TimeShutter already includes the linear sweep and is zero at the midpoint.
         rb, tb = se3_exp(trajectory)
         poses = rotation @ rb, center + tb @ rotation.T
+        if camera.visibility:
+            return render_visibility(splats, colors, poses, view, intervals=True)
         return render_ode(means, splats["quats"], splats["scales"].exp(), splats["opacities"].sigmoid(),
                           colors, poses, view, TIME_CONFIG, COLOR_TRANSFER)
     projection, pixels = project_shutter(rotation, center, view.intrinsics, view.height, view.width,
@@ -131,6 +134,7 @@ def refine(sequence, manifest, output, iterations):
                  float((values["means"] - origin).norm(dim=-1).median()))
     optimizer = scene_optimizer(splats, extent)
     device = splats["means"].device
+    visibility = control.get("transmissions", 1) == 2
     shutter = None
     if control.get("exposure_model") == "time_shutter":
         shutter = TimeShutter.load(source, device)
@@ -139,7 +143,8 @@ def refine(sequence, manifest, output, iterations):
     cameras, targets = {}, {}
     for i, record, movement in zip(indices, poses, motion):
         obs = sequence.load(i, 0, "cuda")
-        cameras[i] = CameraBA(obs, record, movement, extent, i == indices[0], time_shutter=shutter is not None)
+        cameras[i] = CameraBA(obs, record, movement, extent, i == indices[0],
+                              time_shutter=shutter is not None, visibility=visibility)
         targets[i] = obs.rgb.permute(2, 0, 1)[None].contiguous()
 
     visits = dict.fromkeys(indices, 0)
@@ -213,6 +218,8 @@ def refine(sequence, manifest, output, iterations):
         else:
             config.update(exposure_model="time_shutter", shutter_intervals=4, ode_lr=TIME_CONFIG.ode_lr,
                           ode_code_lr=TIME_CONFIG.ode_code_lr, ode_reg_weight=TIME_CONFIG.ode_reg_weight)
+            if visibility:
+                config.update(transmissions=4, shared_depth_order=True)
             shutter.save_motion(output, {i: c.code() for i, c in cameras.items()},
                                 {i: c.view.exposure for i, c in cameras.items()})
     write_json(output / "control.json", config)
