@@ -10,6 +10,7 @@ import yaml
 from .cuda_renderer import extension, project_ode, render_ellipses
 from .frozen_map import save_model
 from .geometry import SH0, se3_exp, so3_exp
+from .losses import fused_photometric
 from .mapping_io import ONLINE_DIR, save_motion, write_json
 from .protocol import FRAME_COUNT, TRAIN_IDS
 
@@ -19,6 +20,7 @@ POINTS_PER_FRAME = 2400
 DEPTH_RATIO = 8.
 POSE_LR = .001
 SWEEP_LR = .0022
+INITIAL_SWEEP_PX = 8.
 
 
 @torch.no_grad()
@@ -141,7 +143,24 @@ def sparse_depth(obs, uv, color):
 
 
 @torch.no_grad()
-def seed_points(obs, prediction, count):
+def initial_sweep(detail, intrinsics):
+    """Seed the shutter along the weakest gradient of the current image's fine detail."""
+    gray = detail.mean(-1)
+    dx = gray[1:-1, 2:] - gray[1:-1, :-2]
+    dy = gray[2:, 1:-1] - gray[:-2, 1:-1]
+    # Minor eigenvector of the 2x2 structure tensor. Its sign is immaterial
+    # under uniform exposure. A nonzero seed avoids the stationary point at zero.
+    theta = .5 * torch.atan2(-2 * (dx * dy).sum(), dy.square().sum() - dx.square().sum())
+    x, y = INITIAL_SWEEP_PX * torch.stack((theta.cos(), theta.sin())) / intrinsics[:2]
+    # A small rotation produces this displacement at the principal point.
+    # All six components, including translation, are free from the first step.
+    motion = detail.new_zeros(6)
+    motion[3:5] = torch.stack((-y, x))
+    return motion
+
+
+@torch.no_grad()
+def seed_points(obs, prediction, detail, count):
     """Spend the insertion budget on pixels the map does not yet explain."""
     rgb, view = obs.rgb, obs.camera
     h, w = rgb.shape[:2]
@@ -150,9 +169,7 @@ def seed_points(obs, prediction, count):
         idx = torch.randperm(h*w, device=rgb.device)[:count]
     else:
         residual = (prediction - rgb).abs().mean(-1)
-        mean = F.avg_pool2d(rgb.permute(2, 0, 1)[None], 5, 1, 2, count_include_pad=False)
-        detail = (rgb - mean[0].permute(1, 2, 0)).abs().mean(-1)
-        weights = (residual + .005) * (detail + .01)
+        weights = (residual + .005) * (detail.abs().mean(-1) + .01)
         idx = torch.multinomial(weights.flatten(), count)
     x, y = idx % w, idx // w
     uv = torch.stack((x, y), -1)
@@ -192,11 +209,10 @@ class OnlineAdam:
 
 def warmup():
     """Load the CUDA extension and optimizer before accepting the first packet."""
-    from fused_ssim import fused_ssim
     extension()
     img = torch.zeros((1, 3, 32, 32), device="cuda", requires_grad=True)
     opt = OnlineAdam([img], [.001])
-    fused_ssim(img, img.detach()).backward()
+    fused_photometric(img, img.detach()).backward()
     opt.step()
     torch.cuda.synchronize()
 
@@ -231,7 +247,6 @@ class OnlineMap:
                                     betas=(.65, .99), eps=1e-15)
 
     def update(self, obs):
-        from fused_ssim import fused_ssim
         if obs.index in self.frames or len(self.frames) >= len(TRAIN_IDS) or obs.reference is not None:
             raise ValueError("Expected a new blurred training observation")
         self.original[obs.index] = obs.camera
@@ -239,22 +254,22 @@ class OnlineMap:
         if not self.frames:
             self.pivot.copy_(((obs.landmarks[:, :3] - view.center) @ view.rotation[:, 2]).median())
         pose = view.center.new_zeros(6, requires_grad=True)
-        motion = torch.cat((view.velocity, view.angular)) * (.15 * view.exposure)
-        # The blur footprint is even in motion. Avoid a stationary point at zero.
-        if not self.frames:
-            motion[3] = .001
+        target = obs.rgb.permute(2, 0, 1)[None].contiguous()
+        mean = F.avg_pool2d(target, 5, 1, 2, count_include_pad=False)
+        detail = obs.rgb - mean[0].permute(1, 2, 0)
+        motion = initial_sweep(detail, view.intrinsics)
         camera = pose, motion.requires_grad_()
         camera_opt = OnlineAdam(camera, [POSE_LR if self.frames else 0., SWEEP_LR])
         with torch.no_grad():
             predicted = self.render(view, camera) if self.frames else None
-        new = seed_points(obs, predicted, POINTS_PER_FRAME if self.frames else INITIAL_POINTS)
+        new = seed_points(obs, predicted, detail, POINTS_PER_FRAME if self.frames else INITIAL_POINTS)
         end = self.count + len(new["rays"])
         with torch.no_grad():
             self.owners[self.count:end].fill_(obs.index)
             for k, values in new.items():
                 self.splats[k][self.count:end].copy_(values)
         self.count = end
-        self.frames[obs.index] = (view, obs.rgb.permute(2, 0, 1)[None].contiguous(), camera, camera_opt)
+        self.frames[obs.index] = (view, target, camera, camera_opt)
         ids = list(self.frames)
         # Cover the whole history before repeating views in the replay slots.
         replay = []
@@ -264,8 +279,7 @@ class OnlineMap:
             i = obs.index if step % 6 == 0 else replay.pop()
             v, ref, params, opt = self.frames[i]
             pred = self.render(v, params).permute(2, 0, 1)[None].contiguous()
-            loss = .8 * (pred - ref).abs().mean() + .2 * (1 - fused_ssim(pred, ref))
-            loss.backward()
+            fused_photometric(pred, ref).backward()
             self.optimizer.step()
             opt.step()
 
@@ -308,6 +322,7 @@ class OnlineMap:
             trainer="stream", exposure_model="shutter_moments", seed=self.seed, steps=self.steps,
             center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
             relative_to="latest_visible_training_keyframe", pose_lr=POSE_LR, sweep_lr=SWEEP_LR,
+            sweep_init="image_structure_tensor", initial_sweep_px=INITIAL_SWEEP_PX,
             replay="shuffled", map_betas=self.optimizer.betas,
             initial_points=INITIAL_POINTS, points_per_frame=POINTS_PER_FRAME,
             anchor_index=next(iter(self.frames)), training_dataset_indices=list(self.frames),

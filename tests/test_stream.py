@@ -9,11 +9,12 @@ import torch
 
 from romo_gs.frozen_map import load_splats
 from romo_gs.mapping_io import ONLINE_DIR, load_native_sequence
-from romo_gs.refine import refine
+from romo_gs.refine import image_reduction, refine
 from romo_gs.orb_stream import DirectSequence, UPDATES, replay
 from romo_gs.protocol import FRAME_COUNT
-from romo_gs.report import aggregate, markdown, PAPER, PAPER_URL
-from romo_gs.stream_mapping import DEPTH_RATIO, OnlineMap, midpoint, shutter_ellipse, warmup, world_centers
+from romo_gs.report import BAD_GAUSSIANS, PAPER, PAPER_URL, aggregate, markdown
+from romo_gs.stream_mapping import (DEPTH_RATIO, INITIAL_SWEEP_PX, OnlineMap, initial_sweep, midpoint,
+                                    shutter_ellipse, warmup, world_centers)
 
 
 def test_mass_covariance_and_time_reversal():
@@ -40,6 +41,50 @@ def test_zero_correction_retains_native_gauge():
     r = torch.tensor([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])
     c = torch.tensor([10., -5., 3.])
     torch.testing.assert_close(midpoint(r, c, torch.zeros(6), 1.5), (r, c), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("normal", [(1., 0.), (0., 1.), (1., 1.), (1., -1.)])
+def test_initial_sweep_follows_weak_image_gradient(normal):
+    # Parallel stripes supply a known null direction. Different focal lengths
+    # check that the shutter is initialized in pixels, not normalized coordinates.
+    k = torch.tensor([500., 320., 16., 12.])
+    y, x = torch.meshgrid(torch.arange(25), torch.arange(33), indexing="ij")
+    stripes = ((x * normal[0] + y * normal[1]) * .7).sin()
+    detail = stripes[..., None].expand(-1, -1, 3)
+    motion = initial_sweep(detail, k)
+    assert motion.shape == (6,) and not motion[[0, 1, 2, 5]].count_nonzero()
+    displacement = torch.stack((motion[4], -motion[3])) * k[:2]
+    assert displacement.norm().item() == pytest.approx(INITIAL_SWEEP_PX)
+    assert displacement.dot(torch.tensor(normal)).abs() < 1.e-5
+    torch.testing.assert_close(initial_sweep(-detail, k), motion)
+
+
+def test_flat_image_has_finite_nonzero_shutter_seed():
+    motion = initial_sweep(torch.zeros(12, 18, 3), torch.tensor([400., 400., 8.5, 5.5]))
+    assert torch.isfinite(motion).all() and motion.norm() > 0
+
+
+def test_offline_scales_end_at_native_resolution():
+    scales = [image_reduction(i / 9999) for i in range(10000)]
+    assert scales == [8] * 1000 + [4] * 1000 + [2] * 1000 + [1] * 7000
+    assert image_reduction(0) == 8 and image_reduction(1) == 1
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA image loss required")
+@pytest.mark.parametrize("reduction", [1, 2, 4, 8])
+def test_shared_training_loss_matches_pooled_rgb_and_gradient(reduction):
+    from romo_gs.losses import fused_photometric
+
+    fused_ssim = pytest.importorskip("fused_ssim").fused_ssim
+    image = torch.rand(1, 3, 97, 131, device="cuda", requires_grad=True)
+    target = torch.rand_like(image)
+    actual = fused_photometric(image, target, reduction)
+    pooled = [torch.nn.functional.avg_pool2d(x, reduction, ceil_mode=True) for x in (image, target)]
+    expected = .8 * (pooled[0] - pooled[1]).abs().mean() + .2 * (1 - fused_ssim(*pooled))
+    torch.testing.assert_close(actual, expected)
+    grad = torch.autograd.grad(actual, image)[0]
+    torch.testing.assert_close(grad, torch.autograd.grad(expected, image)[0])
+    assert torch.isfinite(grad).all() and grad[..., -1, -1].abs().sum() > 0
 
 
 def test_native_keyframe_correction_preserves_local_rays_and_depth():
@@ -168,14 +213,23 @@ def test_report_does_not_fabricate_second_stage():
                  initial_training_pose_rmse=stats, online_timing=timing)
     scenes = {"a": scene}
     report = markdown(dict(scenes=scenes, equal_weight_scene_means=aggregate(scenes),
-                           paper_table_1=PAPER, paper_source=PAPER_URL, seed=7))
+                           paper_table_1=PAPER, bad_gaussians_table_1=BAD_GAUSSIANS, paper_source=PAPER_URL, seed=7))
     assert "| online | **Mean** |" in report and "refined" not in report
+    assert "| Online | RoMo-GS | 25.148 |" in report and "BAD-Gaussians" not in report
     assert "| a | replay | 2 | 2 | 8.00 | 8.00 | 147.5 |" in report
     assert "Predictions at frame arrival" not in report
     timing["at_arrival"] = dict(per_view={8: scores["mean"]}, mean=scores["mean"])
     report = markdown(dict(scenes=scenes, equal_weight_scene_means=aggregate(scenes),
                            paper_table_1=PAPER, paper_source=PAPER_URL, seed=7))
     assert "| **Mean** | 1 | 21.000 | 0.700 | 0.300 |" in report
+    scene["stages"]["refined"] = dict(online)
+    scene["online_controls"] = dict(sweep_init="image_structure_tensor")
+    scene["training_controls"] = dict(trainer="refine", exposure_model="analytic_chord",
+                                      iterations=10000, loss_reductions=[8, 4, 2, 1])
+    report = markdown(dict(scenes=scenes, equal_weight_scene_means=aggregate(scenes), paper_table_1=PAPER,
+                           bad_gaussians_table_1=BAD_GAUSSIANS, paper_source=PAPER_URL, seed=7))
+    assert "| Offline | BAD-Gaussians | 28.367 |" in report
+    assert "initial shutter direction" in report and "pooled images" in report
 
 
 def test_sharp_prediction_can_transfer_only_the_last_training_correction(tmp_path):
@@ -262,6 +316,9 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
         return {p.name: sha256(p.read_bytes()).digest() for p in source.iterdir()}
 
     initial = hashes()
+    control = json.loads((source / "control.json").read_text())
+    assert control["sweep_init"] == "image_structure_tensor"
+    assert control["initial_sweep_px"] == INITIAL_SWEEP_PX
     raw = load_splats(source, "cpu")
     assert len(raw["means"]) == 3*32*32
     assert all(torch.isfinite(p).all() for p in raw.values())
@@ -294,6 +351,7 @@ def test_live_map_to_frozen_seed_and_offline_ba(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ba, "render_training", check_init)
     summary = refine(seq, manifest, run, 4)
+    assert json.loads((run / "control.json").read_text())["loss_reductions"] == [8, 4, 2, 1]
     assert summary["online_seconds"] == .25 and summary["mapping_seconds"] > .25
     assert summary["initial_gaussians"] == len(raw["means"]) and set(seen) == set(seq.train_ids)
     assert hashes() == initial

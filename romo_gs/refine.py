@@ -14,14 +14,21 @@ from .cuda_renderer import rasterize
 from .density import density_control, ndc_position_gradient, scene_optimizer
 from .frozen_map import load_splats, save_model
 from .geometry import eval_sh
+from .losses import fused_photometric
 from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
 from .render import tile_lists
 from .stream_mapping import midpoint, project_shutter, w2c
 
 CAP = 300000
 THRESHOLD = .0002
-POSE_LR = .001
+POSE_LR = .003
 SWEEP_LR = .0015
+REDUCTIONS = (8, 4, 2, 1)
+
+
+def image_reduction(progress):
+    """Use one tenth of BA at each coarse scale, then finish at full resolution."""
+    return REDUCTIONS[min(int(progress * 10), len(REDUCTIONS) - 1)]
 
 
 class CameraBA:
@@ -70,8 +77,6 @@ def render_training(splats, camera, ticks, degree):
 
 def refine(sequence, manifest, output, iterations):
     """Jointly refine the saved splats and training cameras. Never overwrite a snapshot."""
-    from fused_ssim import fused_ssim
-
     source = output / ONLINE_DIR
     control = json.loads((source / "control.json").read_text())
     indices = sequence.train_ids
@@ -127,7 +132,7 @@ def refine(sequence, manifest, output, iterations):
         if step <= adc_end:
             pixels.retain_grad()
         image = render.rgb.permute(2, 0, 1)[None].contiguous()
-        image_loss = .8 * (image - targets[i]).abs().mean() + .2 * (1 - fused_ssim(image, targets[i]))
+        image_loss = fused_photometric(image, targets[i], image_reduction(progress))
         scales = splats["scales"]
         ratio_loss = (scales.amax(1) - scales.amin(1) - math.log(10.)).clamp_min(0).square().mean()
         loss = image_loss + ratio_loss
@@ -158,6 +163,7 @@ def refine(sequence, manifest, output, iterations):
     config = dict(trainer="refine", exposure_model="analytic_chord", pose_update="photometric_ba",
                   anchor_index=indices[0], iterations=iterations, completed_iterations=iterations,
                   initialization=ONLINE_DIR, seed=seed, pose_lr=POSE_LR, sweep_lr=SWEEP_LR,
+                  loss_reductions=REDUCTIONS, coarse_fraction_per_level=.1,
                   final_pose_lr_factor=.02, active_sh_degree=degree, extent=extent, max_gaussians=CAP,
                   densify_grad_threshold=THRESHOLD, adc_end=adc_end, manifest_sha256=control["manifest_sha256"],
                   training_dataset_indices=list(indices), color_transfer=COLOR_TRANSFER)

@@ -18,6 +18,7 @@ STAGES = ("online", "refined")
 MODES = ("native_orb", "test_pose_opt")
 METRICS = ("psnr", "ssim", "lpips")
 PAPER = dict(psnr=25.148, ssim=.799, lpips=.179, gaussians=75813, training_seconds=41.68)
+BAD_GAUSSIANS = dict(psnr=28.367, ssim=.903, lpips=.055, gaussians=261602, training_seconds=2073.03)
 PAPER_URL = "https://arxiv.org/html/2610.24605v1#S4.T1"
 
 
@@ -143,6 +144,10 @@ def markdown(data, results_filename="results.json"):
             lines.append("| " + " | ".join(cells) + " |")
     if direct:
         lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
+        if all(s.get("online_controls", {}).get("sweep_init") == "image_structure_tensor"
+               for s in scenes.values()):
+            lines.append("The current blurred training image supplied the initial shutter direction. "
+                         "Optimization then updated all six components of camera motion.")
         if all(scene["tracker"].get("keyframe_updates") for scene in scenes.values()):
             lines.append("Each camera started at its direct TrackMonocular pose. When ORB revised a past "
                          "training keyframe, its replay camera and the centers seeded in it moved together. "
@@ -158,6 +163,8 @@ def markdown(data, results_filename="results.json"):
                 lines.append("Each exposure used one constant body twist. The rasterizer integrated each "
                              "Gaussian along the straight line between its projected shutter endpoints, "
                              "centered at the midpoint projection.")
+                if all(s["training_controls"].get("loss_reductions") for s in scenes.values()):
+                    lines.append("BA compared pooled images first and finished at full resolution.")
             elif models == {"ode"}:
                 lines.append("Offline exposure integration used the Neural ODE.")
         if "pose_transfer" in data["equal_weight_scene_means"]["online"]:
@@ -207,10 +214,18 @@ def markdown(data, results_filename="results.json"):
             visits = [ms for t in timings for ms in t["frame_ms"]]
             lines.append(f"| **Pooled** | {timings[0]['source']} | {len(visits)} | {count} | "
                          f"{len(visits)/seconds:.2f} | {count/seconds:.2f} | {np.percentile(visits, 95):.1f} |")
-    paper = data["paper_table_1"]
-    lines.extend(["", f"RoMo-GS reports five-scene means of {paper['psnr']:.3f} dB PSNR, "
-                  f"{paper['ssim']:.3f} SSIM, {paper['lpips']:.3f} LPIPS and {paper['gaussians']:,} Gaussians. "
-                  f"[Paper Table 1]({data['paper_source']})", "", "## Training pose RMSE", "",
+    lines.extend(["", "## Published references", "",
+                  f"[RoMo-GS Table 1]({data['paper_source']}) reports these five-scene means on Deblur-NeRF "
+                  "synthetic. Camera alignment and view coverage may differ from this run.", "",
+                  "| Stage | Reference | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Gaussians |",
+                  "|---|---|---:|---:|---:|---:|"])
+    refs = [("Online", "RoMo-GS", data["paper_table_1"])]
+    if "refined" in stages and "bad_gaussians_table_1" in data:
+        refs.append(("Offline", "BAD-Gaussians", data["bad_gaussians_table_1"]))
+    for stage, name, ref in refs:
+        lines.append(f"| {stage} | {name} | {ref['psnr']:.3f} | {ref['ssim']:.3f} | "
+                     f"{ref['lpips']:.3f} | {ref['gaussians']:,} |")
+    lines.extend(["", "## Training pose RMSE", "",
                   "Each trajectory receives its own robust Sim(3) alignment on covered training cameras. "
                   "Center RMSE is a percentage of the bounding-box diagonal of all official training centers. "
                   "Rotation RMSE is in degrees.", "",
@@ -247,6 +262,7 @@ def report(experiment, data, scene_names):
                        torch_cuda_arch_list=os.environ.get("TORCH_CUDA_ARCH_LIST"),
                        romo_vendor_dir=os.environ.get("ROMO_VENDOR_DIR"))
     result = dict(seed=seeds.pop(), environment=environment, paper_table_1=PAPER, paper_source=PAPER_URL,
+                  bad_gaussians_table_1=BAD_GAUSSIANS,
                   test_pose_schedule=schedule, scenes=scenes, equal_weight_scene_means=aggregate(scenes))
     write_json(experiment / "results.json", result)
     (experiment / "summary.md").write_text(markdown(result))

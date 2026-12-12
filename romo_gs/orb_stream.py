@@ -98,7 +98,7 @@ class DirectSequence:
         self.images, self.k, self.size = images, k, size
         self.raw, self.folder = raw, folder
         self.records, self.schedule = [], []
-        self.map_id = self.previous = None
+        self.map_id = None
         self.test_camera = None
         folder.mkdir(parents=True)
 
@@ -138,12 +138,14 @@ class DirectSequence:
         def tensor(a):
             return torch.as_tensor(a, device=device, dtype=torch.float32)
 
+        zero = torch.zeros(3, device=device)
+        exposure = 0. if i in TEST_IDS else EXPOSURE_SECONDS
+        camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]), zero, zero,
+                        exposure, *self.size, True)
         if i in TEST_IDS:
             self.records.append(dict(row, split="test", reference=row["rgb"], exposure=0.))
             # The tracker supplied a pose. The mapper has no access to test RGB.
-            zero = torch.zeros(3, device=device)
-            self.test_camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]),
-                                      zero, zero, 0., *self.size, True)
+            self.test_camera = camera
             return None
         rows = np.fromstring(point_lines, sep=" ").reshape(-1, 7)
         if not np.isfinite(rows).all() or not ((rows[:, 0] == i) & (rows[:, 1] == fields[3])).all():
@@ -162,16 +164,6 @@ class DirectSequence:
         path = f"landmarks_{slot:02d}.npy"
         np.save(self.folder / path, points)
         self.records.append(dict(row, split="train", landmarks=path, exposure=EXPOSURE_SECONDS))
-        velocity, angular = np.zeros(3), np.zeros(3)
-        if self.previous is not None:
-            last, old = self.previous
-            dt = (i - last) / FPS
-            velocity = c2w[:3, :3].T @ (c2w[:3, 3] - old[:3, 3]) / dt
-            angular = Rotation.from_matrix(old[:3, :3].T @ c2w[:3, :3]).as_rotvec() / dt
-        self.previous = i, c2w
-
-        camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]), tensor(velocity),
-                        tensor(angular), EXPOSURE_SECONDS, h, w, True)
         slots = {r["physical_dataset_index"]: r["dataset_index"] for r in self.records if r["split"] == "train"}
         keyframes = {}
         if len(updates):
