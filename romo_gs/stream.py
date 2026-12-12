@@ -11,7 +11,7 @@ import torch
 from .mapping_io import load_native_sequence
 from .metrics import Metrics, average
 from .orb_frontend import read_inputs
-from .orb_stream import DirectSequence, live, replay
+from .orb_stream import MIN_WALL_INTERVAL_MS, DirectSequence, live, replay
 from .protocol import SCENES
 from .sequence import rgb_image
 from .stream_mapping import OnlineMap, warmup
@@ -50,6 +50,8 @@ def online(scene, work, capture, seed, steps, metrics=None):
     timing = dict(setup_seconds=start-setup_start, source="replay" if capture else "live", online_seconds=elapsed, frame_ms=durations,
                   p95_ms=float(np.percentile(durations, 95)), input_fps=len(durations)/elapsed,
                   mapped_fps=len(mapper.frames)/elapsed)
+    if not capture:
+        timing["min_wall_interval_ms"] = MIN_WALL_INTERVAL_MS
     if predictions:
         # Read held-out pixels only after the last update, outside the timed loop.
         scores = {i: metrics.measure(pred, pred.new_tensor(rgb_image(images[i])) / 255)
@@ -66,7 +68,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scene", choices=SCENES, action="append")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--steps", type=int, default=52, help="Single-view updates per mapped frame")
+    parser.add_argument("--steps", type=int, default=48, help="Single-view updates per mapped frame")
     parser.add_argument("--refine-steps", type=int, default=0, help="Offline BA iterations after online mapping")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--captures", type=Path, help="Replay saved per-visit ORB snapshots")

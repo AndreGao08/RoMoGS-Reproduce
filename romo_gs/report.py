@@ -143,7 +143,14 @@ def markdown(data, results_filename="results.json"):
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
     if direct:
-        lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
+        if all(s.get("online_controls", {}).get("exposure_model") == "time_shutter"
+               for s in scenes.values()):
+            lines.extend(["", "The shared network evaluated nine shutter times in one batch using a frame code. "
+                          "Simpson integration produced five poses around the midpoint. Online mapping combined "
+                          "the changing projected centers, depths and covariances into one ellipse and one "
+                          "depth key per Gaussian. The single sort cannot represent order changes."])
+        else:
+            lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian."])
         if all(s.get("online_controls", {}).get("sweep_init") == "image_structure_tensor"
                for s in scenes.values()):
             lines.append("The current blurred training image supplied the initial shutter direction. "
@@ -165,6 +172,9 @@ def markdown(data, results_filename="results.json"):
                              "centered at the midpoint projection.")
                 if all(s["training_controls"].get("loss_reductions") for s in scenes.values()):
                     lines.append("BA compared pooled images first and finished at full resolution.")
+            elif models == {"time_shutter"}:
+                lines.append("BA continued the saved field and frame codes. It sorted and composited each of "
+                             "four exposure intervals independently, then averaged the four colors.")
             elif models == {"ode"}:
                 lines.append("Offline exposure integration used the Neural ODE.")
         if "pose_transfer" in data["equal_weight_scene_means"]["online"]:
@@ -187,7 +197,8 @@ def markdown(data, results_filename="results.json"):
                               f"{controls['ode_max_segments']} segments per Gaussian")
                 else:
                     method = "five camera poses and four independently depth-sorted intervals"
-                lines.extend(["", f"{name} used Neural ODE exposure integration with {method}."])
+                field = "stateful RK4" if controls.get("ode_stateful", True) else "time and code only"
+                lines.extend(["", f"{name} used Neural ODE exposure integration ({field}) with {method}."])
     if direct:
         if "at_arrival" in data["equal_weight_scene_means"]["online"]:
             lines.extend(["", "## Predictions at frame arrival", "",

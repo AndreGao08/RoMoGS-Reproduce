@@ -1,10 +1,19 @@
 # Native ORB-SLAM3 + RoMo-GS
 
-A moving camera sweeps each projected Gaussian across the image. **Online mapping approximates the sweep with one mass-preserving ellipse. Offline bundle adjustment integrates the same sweep along a line.** Both stages share a camera midpoint and one six-dimensional shutter motion per training frame. The current image supplies an initial blur direction. Offline refinement aligns coarse features first, then recovers detail at full resolution. Zero exposure gives a sharp view.
+**The tracker places the camera at the middle of the exposure. A small network predicts six rates from normalized time and a per-frame code.** Integrating those rates gives five poses. Both stages reproject the Gaussians at all five poses. Online mapping collapses four intervals to one ellipse and one depth per Gaussian. Offline photometric BA continues from the saved map, poses and network, compositing each interval separately before averaging the colors. Zero exposure gives a sharp view.
 
-![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
+[中文方法、遮挡实验与复现](docs/time-shutter.zh.md) · [Live tracker](romo_gs/orb_stream.py) · [Motion](romo_gs/time_shutter.py) · [Online](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py) · [Earlier pipeline and visual examples](docs/pipeline.zh.md)
 
-[中文流程图解与渲染示例](docs/pipeline.zh.md) · [ODE 曝光深度、遮挡与 Gen3 实验](docs/ode-depth.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [52-step evaluation](docs/validation/shutter52-results.md) · [56-step evaluation](docs/validation/shutter56-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+## Measured performance
+
+The [48-step run](docs/validation/time-shutter-results.md) on a 4090 D and i9-14900KF processed five 600 × 400 Deblur-NeRF sequences with live ORB. Throughput was 13.01 input FPS and **10.87 mapped FPS** including tracking and synchronization. P95 was 105.2 ms. A separate run reached 11.28 mapped FPS. Each sequence has 34 inputs. These are average throughputs, with setup, scoring and export excluded. The tracker waits at least 65 ms between deliveries to allow local mapping to keep up, including after held-out frames. The wait is timed. Image timestamps remain unchanged. Earlier runs without this spacing lost the active map on Tanabata.
+
+| Snapshot | Native ORB PSNR | Transferred correction PSNR | Test-fitted PSNR | Cumulative seconds / scene |
+|---|---:|---:|---:|---:|
+| Online, 48 steps | 19.406 | 21.873 | 24.146 | 2.61 |
+| Offline, 3,000 additional steps | 19.574 | 23.533 | 26.941 | 22.22 |
+
+At arrival, the live map achieved 18.981 dB. Frozen scores cover frames 8, 16, 24 and 32, averaged equally across scenes. Transfer uses a later training camera. Fitting uses the test RGB itself for alignment. Only the at-arrival score measures causal predictions. [Full evaluation protocol](docs/time-shutter.zh.md)
 
 ## Quick start
 
@@ -24,19 +33,19 @@ export PYTHONPATH="$PWD:$PWD/.local-deps:$ROMO_VENDOR_DIR/fused-ssim${PYTHONPATH
 </details>
 
 ```bash
-# Live tracking, 52 updates per mapped frame, only the online snapshot.
+# Live tracking, 48 updates per mapped frame, only the online snapshot.
 scripts/run_orb_romo.sh --stream --output outputs/my-live-run
 
 # Continue the same map. The online snapshot is immutable.
-scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-steps 10000
+scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-steps 3000
 
 # Or collect, refine and score both snapshots in one command.
-scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 10000
+scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 3000
 
-# Run a second live capture with four additional updates per training frame.
+# Optional larger budget. Recheck throughput on your machine.
 scripts/run_orb_romo.sh --stream --steps 56 --output outputs/my-56-run --refine-steps 10000
 
-# Compare 52 and 56 updates with exactly the same ORB inputs. Replay excludes tracking.
+# Compare 48 and 56 updates with exactly the same ORB inputs. Replay excludes tracking.
 scripts/run_orb_romo.sh --stream --captures outputs/my-live-run --steps 56 --output outputs/my-replay
 
 # Optional diagnostic in the configured environment. Writes one small JSON file.
@@ -49,9 +58,9 @@ Tracking sees every input, including the test frames. Only covered blurred train
 
 Use `--no-eval` to skip both at-arrival predictions and post-run scores. A later report can score the frozen map. Recreating the arrival predictions requires replaying the stream. Use `--captures outputs/my-live-run` with a new output directory to replay the saved frame packets. Replay timing excludes tracking. If interrupted, use `--resume --scene NAME` for each unfinished scene and regenerate the full report with `python -m romo_gs.report --experiment outputs/my-live-run` in the configured environment. The two snapshots live in `SCENE/map/online-before-global/` and `SCENE/map/` respectively. The report labels the latter as offline and preserves the JSON key `refined`.
 
-## Direct ORB results
+## Historical constant-motion baseline at 8412b7b
 
-[Default, 52 steps](docs/validation/shutter52-results.md) · [56 steps](docs/validation/shutter56-results.md) · [Fixed-packet comparisons](docs/validation/shutter-initialization.json) · [Previous initialization](docs/validation/relative-results.md)
+[Previous default, 52 steps](docs/validation/shutter52-results.md) · [56 steps](docs/validation/shutter56-results.md) · [Fixed-packet comparisons](docs/validation/shutter-initialization.json) · [Previous initialization](docs/validation/relative-results.md)
 
 We ran each budget live on an RTX 4090 D and i9-14900KF at 600 × 400. Each run processed 170 inputs, including 142 mapped frames. Tracking, loading, synchronized mapping and test-frame rendering are timed. Setup, final export, BA and scoring are excluded. The P95 measures the interval between consecutive completions. Each sequence is only 34 frames long.
 
@@ -75,14 +84,14 @@ Frame 0 lacks a direct pose in every scene. We average frames 8, 16, 24 and 32 w
 
 On the [default frozen online map](docs/validation/shutter52-train.json), modeling the shutter raises PSNR against blurred training RGB from 24.001 to 28.735 dB. The frozen offline map scores 36.768 dB with the integral and 34.242 dB with the ellipse. [The second capture](docs/validation/shutter56-train.json) uses the same diagnostic.
 
-## Time-varying depth during exposure
+## Additional ODE trainers and historical depth experiments
 
-With `--exposure-model ode`, both ODE trainers now reproject each Gaussian at the five existing RK4 poses. Each of the four intervals has its own footprint, camera-space depth and visibility order. The renderer composites each interval before averaging colors. All four share one batched tile sort. The separate `--stream` pipeline above is unchanged.
+With `--exposure-model ode`, both additional ODE trainers integrate time-only rates by default. Use `--ode-stateful` to reproduce the original RK4 field. Both paths reproject each Gaussian at five poses. Each of the four intervals has its own footprint, camera-space depth and visibility order. The renderer composites each interval before averaging colors. All four share one batched tile sort. The 10 FPS measurements above apply to `--stream` only.
 
-On [142 frozen training views](docs/validation/ode-depth-physical.json), mean depth AbsRel against 41 independently composited time samples fell from 0.650% to 0.116%. RGB forward and backward time fell from 21.06 to 9.59 ms. See the [method, limitations, retrained sharp-view scores and Gen3 controls](docs/ode-depth.zh.md). The reference measures numerical integration error. The live FPS table uses the stream pipeline.
+With the historical stateful field on [142 frozen training views](docs/validation/ode-depth-physical.json), mean depth AbsRel against 41 independently composited time samples fell from 0.650% to 0.116%. RGB forward and backward time fell from 21.06 to 9.59 ms. See the [method, limitations, retrained sharp-view scores and Gen3 controls](docs/ode-depth.zh.md). The reference measures numerical integration error. The live FPS table uses the stream pipeline.
 
 ```bash
-# Train one scene with the depth-aware shutter. Use --ode-midpoint for the historical control.
+# Train one scene from scratch. Use --ode-stateful --ode-midpoint for the historical control.
 scripts/run_orb_romo.sh --scene blurpool --trainer offline --exposure-model ode \
   --iterations 3000 --seed 7 --output outputs/depth-aware-pool
 ```
@@ -100,7 +109,7 @@ Earlier stream runs used [46](docs/validation/stream-results.md) or [40 updates]
 | Online | ODE | Same insertion schedule and SH-0 | A single ODE compensator learns midpoint and shutter corrections around the frozen ORB pose and finite-difference velocity. Global refinement fixes the training midpoints by default. |
 | Offline | ODE | Merged training-only ORB landmarks, progressive SH-0 through SH-3 | Jointly optimize the map, camera midpoints and shutter trajectories for 30,000 shuffled single-frame updates. Save at 15,000 and 30,000 updates. |
 
-The historical results use `--ode-midpoint`. Both ODE modes pin the first training midpoint. A shared vector field and per-frame codes integrate residual twists in both shutter directions from each midpoint. The renderer projects five RK4 pose nodes, subdivides the quadratic image trajectories, and integrates each Gaussian's exposure with five-point Gauss–Legendre quadrature before a single front-to-back compositing pass. This historical CUDA path uses up to eight segments per Gaussian, 8×8 tiles, a 3.5-standard-deviation radius, a combined-alpha cutoff of 1/255 and a transmission threshold of 1e-5. [Compensator and trajectory geometry](romo_gs/ode.py) · [Single-pass rasterizer](romo_gs/cuda/ode_rasterize.cu)
+The historical results use `--ode-stateful --ode-midpoint`. Both ODE modes pin the first training midpoint. A shared vector field and per-frame codes integrate residual twists in both shutter directions from each midpoint. The renderer projects five RK4 pose nodes, subdivides the quadratic image trajectories, and integrates each Gaussian's exposure with five-point Gauss–Legendre quadrature before a single front-to-back compositing pass. This historical CUDA path uses up to eight segments per Gaussian, 8×8 tiles, a 3.5-standard-deviation radius, a combined-alpha cutoff of 1/255 and a transmission threshold of 1e-5. [Compensator and trajectory geometry](romo_gs/ode.py) · [Single-pass rasterizer](romo_gs/cuda/ode_rasterize.cu)
 
 Offline training starts from zero base shutter velocity. Adaptive density control uses the larger of the camera bounding radius and the median training-landmark distance from the camera centroid for scale thresholds and the position learning rate. The midpoint translation learning rate uses the camera radius. Periodic opacity resets are disabled by default. [Offline trainer](romo_gs/offline_ode.py) · [Online MODP trainer](romo_gs/online_mapping.py) · [DepthCov insertion](romo_gs/keyframe_insertion.py) · [ORB capture preparation](romo_gs/orb_frontend.py)
 
@@ -147,14 +156,14 @@ Replay the five scenes with the **online Pure ODE** trainer.
 
 ```bash
 scripts/run_orb_romo.sh --data data/deblurnerf --seed 7 --captures "$captures" \
-  --trainer online --exposure-model ode --ode-midpoint --output outputs/replay-online-ode
+  --trainer online --exposure-model ode --ode-stateful --ode-midpoint --output outputs/replay-online-ode
 ```
 
 Replay the same captures with the **offline SH-3 ODE** trainer.
 
 ```bash
 scripts/run_orb_romo.sh --data data/deblurnerf --seed 7 --captures "$captures" \
-  --trainer offline --exposure-model ode --ode-midpoint --iterations 30000 --sh-degree 3 \
+  --trainer offline --exposure-model ode --ode-stateful --ode-midpoint --iterations 30000 --sh-degree 3 \
   --output outputs/replay-offline-ode
 ```
 

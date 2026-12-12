@@ -7,12 +7,13 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from .cuda_renderer import extension, project_ode, render_ellipses
+from .cuda_renderer import exposure_moments_cuda, extension, project_ode, project_shutter_nodes, render_ellipses
 from .frozen_map import save_model
 from .geometry import SH0, se3_exp, shutter_ellipse, so3_exp
 from .losses import fused_photometric
-from .mapping_io import ONLINE_DIR, save_motion, write_json
+from .mapping_io import ONLINE_DIR, write_json
 from .protocol import FRAME_COUNT, TRAIN_IDS
+from .time_shutter import TimeShutter
 
 
 INITIAL_POINTS = 14000
@@ -20,6 +21,7 @@ POINTS_PER_FRAME = 2400
 DEPTH_RATIO = 8.
 POSE_LR = .001
 SWEEP_LR = .0022
+FIELD_LR = .0001
 INITIAL_SWEEP_PX = 8.
 
 
@@ -96,26 +98,40 @@ def project_shutter(rotation, center, intrinsics, height, width, ticks, motion,
     return (pixels[:, 2].contiguous(), conic, sweep, z, a, rgb, bound), pixels
 
 
-def projection_graph(splats, height, width, ticks, pivot, bases, owners):
-    """Capture the fixed-size projection and its VJP. Tile lists remain dynamic."""
-    def project(rotation, center, intrinsics, pose, motion, rays, quats, scales, opacities, rgb):
-        means = world_centers(rays, bases, owners)
-        rotation, center = midpoint(rotation, center, pose, pivot)
-        projection, _ = project_shutter(rotation, center, intrinsics, height, width, ticks, motion,
-                                        means, quats, scales, opacities, rgb.clamp_min(0), moments=True)
-        xy, conic, sweep, z, a, color, bound = projection
-        packed = torch.cat((xy, conic, torch.zeros_like(sweep), a[:, None], color), dim=1)
-        return packed, xy.detach(), z, bound
+def projection_graph(splats, height, width, shutter, pivot, bases, owners):
+    """Capture motion, fixed-size projection and their VJP. Tile lists remain dynamic."""
+    class Project(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.shutter = shutter
+
+        def forward(self, rotation, center, intrinsics, exposed, pose, code, rays, quats, scales, opacities, rgb):
+            means = world_centers(rays, bases, owners)
+            rotation, center = midpoint(rotation, center, pose, pivot)
+            rb, tb = se3_exp(self.shutter(code) * exposed)
+            nodes = project_shutter_nodes(means, quats, scales.exp(), rotation @ rb, center + tb @ rotation.T,
+                                          intrinsics, height, width)
+            xy, z, cov, conic, gain = exposure_moments_cuda(*nodes)
+            a = opacities.sigmoid() * gain
+            with torch.no_grad():
+                z = torch.where(a >= 1/255, z, 0.)
+                r2 = (2*(255*a).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
+                bound = cov * (r2[:, None] / 3.5**2)
+            packed = torch.cat((xy, conic, torch.zeros_like(xy), a[:, None], rgb.clamp_min(0)), dim=1)
+            return packed, xy.detach(), z, bound
 
     ref = splats["rays"]
-    sample = (torch.eye(3, device=ref.device), ref.new_zeros(3), ref.new_ones(4),
-              ref.new_zeros(6, requires_grad=True), ref.new_zeros(6, requires_grad=True))
-    graph = torch.cuda.make_graphed_callables(project, (*sample, *splats.values()))
+    on, off = ref.new_ones(()), ref.new_zeros(())
+    # CUDA graph copies replay inputs into sample storage. Keep the on/off constants separate.
+    sample = (torch.eye(3, device=ref.device), ref.new_zeros(3), ref.new_ones(4), on.clone(),
+              ref.new_zeros(6, requires_grad=True), ref.new_zeros(16, requires_grad=True))
+    graph = torch.cuda.make_graphed_callables(Project(), (*sample, *splats.values()))
     tiles = ((height + 7) // 8) * ((width + 7) // 8)
     edges = torch.arange(tiles + 1, device=ref.device) << 32
 
     def render(view, camera):
-        projection = graph(view.rotation, view.center, view.intrinsics, *camera, *splats.values())
+        exposed = on if view.exposure else off
+        projection = graph(view.rotation, view.center, view.intrinsics, exposed, *camera, *splats.values())
         return render_ellipses(*projection, edges, height, width)
 
     return render
@@ -213,7 +229,7 @@ class OnlineMap:
         self.seed, self.steps = seed, steps
         self.rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
-        self.ticks = torch.arange(-2, 3, device="cuda")[:, None] * .25
+        self.shutter = TimeShutter().cuda()
         self.frames = {}
         self.original = {}
         self.relatives = {}
@@ -230,9 +246,10 @@ class OnlineMap:
                                           ("opacities", ()), ("rgb", (3,)))}
         with torch.no_grad():
             self.splats["quats"][:, 0] = 1
-        self.render = projection_graph(self.splats, *size, self.ticks, self.pivot, self.bases, self.owners)
+        self.render = projection_graph(self.splats, *size, self.shutter, self.pivot, self.bases, self.owners)
         rates = dict(rays=.00016, quats=.01, scales=.025, opacities=.12, rgb=.018)
-        self.optimizer = OnlineAdam(self.splats.values(), (rates[k] for k in self.splats),
+        params = list(self.shutter.parameters())
+        self.optimizer = OnlineAdam([*self.splats.values(), *params], [*rates.values(), *([FIELD_LR] * len(params))],
                                     betas=(.65, .99), eps=1e-15)
 
     def update(self, obs):
@@ -246,7 +263,7 @@ class OnlineMap:
         target = obs.rgb.permute(2, 0, 1)[None].contiguous()
         mean = F.avg_pool2d(target, 5, 1, 2, count_include_pad=False)
         detail = obs.rgb - mean[0].permute(1, 2, 0)
-        motion = initial_sweep(detail, view.intrinsics)
+        motion = F.pad(initial_sweep(detail, view.intrinsics), (0, 10))
         camera = pose, motion.requires_grad_()
         camera_opt = OnlineAdam(camera, [POSE_LR if self.frames else 0., SWEEP_LR])
         with torch.no_grad():
@@ -286,7 +303,7 @@ class OnlineMap:
             shift = rotation @ last.rotation.T
             view = replace(view, rotation=shift @ view.rotation, center=center + shift @ (view.center - last.center))
         zero = view.center.new_zeros(6)
-        return self.render(view, (zero, zero)).clamp(0, 1)
+        return self.render(replace(view, exposure=0.), (zero, zero.new_zeros(16))).clamp(0, 1)
 
     @torch.no_grad()
     def save(self, output, manifest, timing):
@@ -297,18 +314,16 @@ class OnlineMap:
         rgb = active["rgb"]
         save_model(dest, dict(active, sh0=((rgb - .5) / SH0)[:, None], sh_rest=rgb.new_empty(len(rgb), 0, 3)))
 
-        def motion(i, _):
-            view, _, (_, sweep), _ = self.frames[i]
-            return *(sweep / view.exposure).chunk(2), view.exposure
-
-        save_motion(dest, motion, list(self.frames))
+        codes = {i: row[2][1] for i, row in self.frames.items()}
+        self.shutter.save_motion(dest, codes, {i: row[0].exposure for i, row in self.frames.items()})
         write_json(dest / "tracked_info.json", {"cameras": [
             dict(uid=i, raw_pose=w2c(self.original[i].rotation, self.original[i].center).tolist(),
                  base_pose=w2c(v.rotation, v.center).tolist(),
                  pose=w2c(*midpoint(v.rotation, v.center, pose, self.pivot)).tolist())
             for i, (v, _, (pose, _), _) in self.frames.items()]})
         write_json(dest / "control.json", dict(
-            trainer="stream", exposure_model="shutter_moments", seed=self.seed, steps=self.steps,
+            trainer="stream", exposure_model="time_shutter", seed=self.seed, steps=self.steps,
+            shutter_intervals=1, field_lr=FIELD_LR,
             center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
             relative_to="latest_visible_training_keyframe", pose_lr=POSE_LR, sweep_lr=SWEEP_LR,
             sweep_init="image_structure_tensor", initial_sweep_px=INITIAL_SWEEP_PX,

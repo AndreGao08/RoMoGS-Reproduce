@@ -1,0 +1,62 @@
+{
+  "samples": 4096,
+  "scenes": {
+    "static": {
+      "rgb_mae": {
+        "midpoint": 2.5370643631599137e-17,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 2.5370643631599137e-17,
+        "online": 2.7627856303758124e-17,
+        "offline": 2.7627856303758124e-17
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": -3.3306690738754696e-16
+    },
+    "axial": {
+      "rgb_mae": {
+        "midpoint": 0.0068762775472279054,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.0,
+        "online": 0.007407013409612348,
+        "offline": 0.0005389134102643808
+      },
+      "variance_px2_start_end": [
+        16.3,
+        144.3
+      ]
+    },
+    "axial_edge": {
+      "rgb_mae": {
+        "midpoint": 0.009024153865857365,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.0066051135672683045,
+        "online": 0.009861842494891315,
+        "offline": 0.0008885521619659022
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": -6.856093642851918e-27
+    },
+    "covarying": {
+      "rgb_mae": {
+        "midpoint": 0.0172297606765895,
+        "fixed_order_only": 0.0,
+        "mean_alpha_fixed_order": 0.017130029151910062,
+        "online": 0.02260426557735084,
+        "offline": 0.0023208861638184274
+      },
+      "reversed_fraction": 0.0,
+      "alpha_cov_at_center": 0.08338509749684626
+    },
+    "order_flip": {
+      "rgb_mae": {
+        "midpoint": 0.050970106511484516,
+        "fixed_order_only": 0.05001605442563973,
+        "mean_alpha_fixed_order": 0.05073937694261998,
+        "online": 0.05154044643514979,
+        "offline": 0.011220923285317524
+      },
+      "reversed_fraction": 0.4091796875,
+      "alpha_cov_at_center": -0.03531367825971371
+    }
+  }
+}

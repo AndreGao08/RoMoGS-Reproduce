@@ -15,7 +15,8 @@ def extension():
     return load(
         name="romo_gs_exposure_cuda",
         sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu", "online_adam.cu",
-                                                  "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu", "ode_project.cu")],
+                                                  "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu", "ode_project.cu",
+                                                  "shutter_moments.cu")],
         extra_cflags=["-O2"],
         extra_cuda_cflags=["-O3"],
     )
@@ -171,6 +172,27 @@ def project_shutter_nodes(means, quats, scales, rotations, centers, intrinsics, 
     if intrinsics.requires_grad:
         raise ValueError("Shutter projection requires fixed camera intrinsics")
     return _ShutterNodes.apply(means, quats, scales, rotations, centers, intrinsics, height, width)
+
+
+class _ExposureMoments(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, pixels, valid, z, cov):
+        nodes = tuple(x.contiguous() for x in (pixels, valid, z, cov))
+        xy, depth, spread, conic, gain, base = extension().moments_forward(*nodes)
+        ctx.save_for_backward(*nodes, xy, spread, base)
+        ctx.set_materialize_grads(False)
+        return xy, depth, spread, conic, gain
+
+    @staticmethod
+    def backward(ctx, *grads):
+        grads = [g.contiguous() if g is not None else None for g in grads]
+        pixels, z, cov = extension().moments_backward(*ctx.saved_tensors, *grads)
+        return pixels, None, z, cov
+
+
+def exposure_moments_cuda(pixels, valid, z, cov):
+    """Match the mean, depth, footprint, conic and gain of five projected shutter nodes."""
+    return _ExposureMoments.apply(pixels, valid, z, cov)
 
 
 ODE_TILE_SIZE = 8

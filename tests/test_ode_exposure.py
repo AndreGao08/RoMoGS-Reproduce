@@ -1,5 +1,6 @@
 """Phases A–C of the nonlinear shutter plan. Use pytest -s to print measurements."""
 
+import argparse
 import json
 from dataclasses import replace
 from types import SimpleNamespace
@@ -17,7 +18,9 @@ from romo_gs.ode import (
     batch_pose_nodes,
     build_segments,
     curve,
+    integrate_rates,
     legendre,
+    make_time_field,
     pose_nodes,
     projected_nodes,
     residual_penalty,
@@ -394,16 +397,86 @@ def test_phase_c_timing():
     )
 
 
-def test_bidirectional_rk4():
+@pytest.mark.parametrize("stateful", [False, True])
+def test_bidirectional_rk4(stateful):
     class CubicTime(torch.nn.Module):
         def forward(self, inputs):
-            return inputs[:, 6:7].pow(3).expand(-1, 6)
+            u = inputs[:, 6:7] if stateful else inputs[:, :1]
+            return u.pow(3).expand(-1, 6)
 
-    net = ResidualMotion(1, ODEConfig()).double()
+    net = ResidualMotion(1, ODEConfig(ode_stateful=stateful)).double()
     net.field = CubicTime()
     times = torch.linspace(0.0, 1.0, 5, dtype=F64)
     exact = ((times.pow(4) - 0.5**4) / 4)[:, None].expand(-1, 6)
     torch.testing.assert_close(net(0), exact, atol=1e-15, rtol=0.0)
+
+
+def test_integrate_rates_gradients():
+    torch.manual_seed(87)
+    field = make_time_field(ODEConfig(ode_cond_dim=3, ode_hidden_dim=4)).double()
+    times = torch.linspace(0, 1, 9, dtype=F64)[:, None]
+    code = torch.randn(3, 2, 3, dtype=F64).transpose(0, 1).requires_grad_()
+    assert not integrate_rates(field, code, times).any()
+    with torch.no_grad():
+        field[-1].weight.normal_(std=0.1)
+    names, params = zip(*field.named_parameters())
+
+    def motion(c, *weights):
+        def evaluate(inputs):
+            return torch.func.functional_call(field, dict(zip(names, weights)), inputs)
+
+        return integrate_rates(evaluate, c, times)
+
+    out = motion(code, *params)
+    assert out.shape == (2, 3, 5, 6) and not out[..., 2, :].any()
+    torch.testing.assert_close(out[1, 2], integrate_rates(field, code[1, 2], times))
+    probe = torch.randn_like(out)
+    assert torch.autograd.gradcheck(lambda *args: (motion(*args) * probe).sum(), (code, *params))
+
+
+def test_time_field_matches_rk4_without_state():
+    torch.manual_seed(11)
+    cfg = ODEConfig()
+    net = ResidualMotion(3, cfg).double()
+    old = ResidualMotion(3, replace(cfg, ode_stateful=True)).double()
+    assert sum(p.numel() for p in net.field.parameters()) == 1830
+    assert sum(p.numel() for p in old.field.parameters()) == 2022
+    with torch.no_grad():
+        for p in net.parameters():
+            p.normal_(std=0.12)
+        # Embed the new field in the old one by disabling the six state inputs.
+        old.field[0].weight[:, :6].zero_()
+        old.field[0].weight[:, 6:].copy_(net.field[0].weight)
+        old.field[0].bias.copy_(net.field[0].bias)
+        old.field[1:].load_state_dict(net.field[1:].state_dict())
+        old.codes.load_state_dict(net.codes.state_dict())
+    calls = []
+    for solver in (net, old):
+        solver.field.register_forward_hook(lambda module, inputs, output: calls.append(inputs[0].shape))
+    initial = torch.randn(2, 6, dtype=F64, requires_grad=True)
+    nodes = net([2, 0], initial)
+    reference = old([2, 0], initial)
+    assert calls == [(2, 9, 17)] + [(4, 23)] * 8
+    assert torch.equal(nodes[:, 2], initial)
+    torch.testing.assert_close(nodes, reference, atol=1e-14, rtol=1e-14)
+    probe = torch.randn_like(nodes)
+
+    def gradients(output, solver):
+        params = (*solver.field.parameters(), solver.codes[2], solver.codes[0], initial)
+        return torch.autograd.grad(output, params, probe)
+
+    expected = gradients(reference, old)
+    for actual, target in zip(gradients(nodes, net), (expected[0][:, 6:], *expected[1:])):
+        torch.testing.assert_close(actual, target, atol=1e-14, rtol=1e-14)
+
+
+def test_stateful_argument():
+    from romo_gs.mapping import add_training_arguments
+
+    parser = argparse.ArgumentParser()
+    add_training_arguments(parser)
+    assert not parser.parse_args([]).ode_stateful
+    assert parser.parse_args(["--ode-stateful"]).ode_stateful
 
 
 @CUDA

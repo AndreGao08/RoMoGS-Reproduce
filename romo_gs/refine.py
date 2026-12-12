@@ -1,4 +1,4 @@
-"""Global photometric BA of a frozen online map, using the full line integral."""
+"""Global photometric BA starting from the online map and its shutter model."""
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -13,16 +13,20 @@ import yaml
 from .cuda_renderer import rasterize
 from .density import density_control, ndc_position_gradient, scene_optimizer
 from .frozen_map import load_splats, save_model
-from .geometry import eval_sh
+from .geometry import eval_sh, se3_exp
 from .losses import fused_photometric
 from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
+from .ode import ODEConfig, residual_penalty
 from .render import tile_lists
+from .shutter import render_ode
 from .stream_mapping import midpoint, project_shutter, w2c
+from .time_shutter import TimeShutter
 
 CAP = 300000
 THRESHOLD = .0002
 POSE_LR = .003
 SWEEP_LR = .0015
+TIME_CONFIG = ODEConfig(ode_lr=.0001)
 REDUCTIONS = (8, 4, 2, 1)
 
 
@@ -32,19 +36,28 @@ def image_reduction(progress):
 
 
 class CameraBA:
-    """A fixed online base, a local pose correction and one trainable shutter twist."""
-    def __init__(self, obs, record, motion, pivot, anchor):
+    """An online midpoint, a local pose correction and per-frame shutter parameters."""
+    def __init__(self, obs, record, motion, pivot, anchor, *, time_shutter=False):
         self.index = obs.index
         self.pivot = pivot
         view = obs.camera
         pose = view.center.new_tensor(record["pose"])
         rotation = pose[:3, :3].T
-        self.view = replace(view, rotation=rotation, center=-rotation @ pose[:3, 3])
+        self.view = replace(view, rotation=rotation, center=-rotation @ pose[:3, 3], antialias=True)
         self.delta = pose.new_zeros(6, requires_grad=not anchor)
-        velocity = pose.new_tensor(motion["velocity"] + motion["angular"])
-        self.sweep = (velocity * view.exposure).requires_grad_()
-        self.optimizer = torch.optim.Adam([dict(params=[self.delta], lr=POSE_LR),
-                                           dict(params=[self.sweep], lr=SWEEP_LR)], foreach=False)
+        if time_shutter:
+            code = np.asarray(motion.get("condition_code"), dtype=float)
+            if code.shape != (TIME_CONFIG.ode_cond_dim,) or not np.isfinite(code).all():
+                raise ValueError(f"Invalid time shutter code for training frame {self.index}")
+            self.sweep, self.condition = pose.new_tensor(code).split([6, len(code)-6])
+        else:
+            self.sweep = pose.new_tensor(motion["velocity"] + motion["angular"]) * view.exposure
+            self.condition = None
+        params = [(self.delta, POSE_LR), (self.sweep.requires_grad_(), SWEEP_LR)]
+        if self.condition is not None:
+            params.append((self.condition.requires_grad_(), TIME_CONFIG.ode_code_lr))
+        self.optimizer = torch.optim.Adam([dict(params=[p], lr=lr, initial_lr=lr) for p, lr in params],
+                                          foreach=False)
 
     def pose(self):
         return midpoint(self.view.rotation, self.view.center, self.delta, self.pivot)
@@ -52,21 +65,31 @@ class CameraBA:
     def motion(self):
         return *(self.sweep / self.view.exposure).chunk(2), self.view.exposure
 
+    def code(self):
+        return torch.cat((self.sweep, self.condition))
+
     def step(self, decay):
-        for group, rate in zip(self.optimizer.param_groups, (POSE_LR, SWEEP_LR)):
-            group["lr"] = rate * decay
+        for group in self.optimizer.param_groups:
+            group["lr"] = group["initial_lr"] * decay
         self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
 
 
-def render_training(splats, camera, ticks, degree):
+def render_training(splats, camera, trajectory, degree):
+    """Use five integrated twists for a time shutter, or normalized ticks for a legacy chord."""
     view = camera.view
     rotation, center = camera.pose()
     means = splats["means"]
     coeffs = torch.cat((splats["sh0"], splats["sh_rest"][:, :(degree+1)**2-1]), dim=1)
     colors = eval_sh(degree, coeffs, F.normalize(means - center, dim=-1))
+    if camera.condition is not None:
+        # TimeShutter already includes the linear sweep and is zero at the midpoint.
+        rb, tb = se3_exp(trajectory)
+        poses = rotation @ rb, center + tb @ rotation.T
+        return render_ode(means, splats["quats"], splats["scales"].exp(), splats["opacities"].sigmoid(),
+                          colors, poses, view, TIME_CONFIG, COLOR_TRANSFER)
     projection, pixels = project_shutter(rotation, center, view.intrinsics, view.height, view.width,
-                                         ticks, camera.sweep, means, splats["quats"], splats["scales"],
+                                         trajectory, camera.sweep, means, splats["quats"], splats["scales"],
                                          splats["opacities"], colors, moments=False)
     xy, _, sweep, z, _, _, bound = projection
     # The displacement already spans the whole exposure, so shutter duration is one.
@@ -107,11 +130,16 @@ def refine(sequence, manifest, output, iterations):
     extent = max(1e-4, 1.1 * float((centers - origin).norm(dim=-1).max()),
                  float((values["means"] - origin).norm(dim=-1).median()))
     optimizer = scene_optimizer(splats, extent)
-    ticks = torch.arange(-2, 3, device="cuda")[:, None] * .25
+    device = splats["means"].device
+    shutter = None
+    if control.get("exposure_model") == "time_shutter":
+        shutter = TimeShutter.load(source, device)
+        field_optimizer = torch.optim.Adam(shutter.field.parameters(), lr=TIME_CONFIG.ode_lr)
+    ticks = torch.arange(-2, 3, device=device)[:, None] * .25
     cameras, targets = {}, {}
     for i, record, movement in zip(indices, poses, motion):
         obs = sequence.load(i, 0, "cuda")
-        cameras[i] = CameraBA(obs, record, movement, extent, i == indices[0])
+        cameras[i] = CameraBA(obs, record, movement, extent, i == indices[0], time_shutter=shutter is not None)
         targets[i] = obs.rgb.permute(2, 0, 1)[None].contiguous()
 
     visits = dict.fromkeys(indices, 0)
@@ -128,7 +156,8 @@ def refine(sequence, manifest, output, iterations):
         optimizer.param_groups[0]["lr"] = 1.6e-4 * extent * .01**progress
         degree = min(3, step // 1000)
         camera = cameras[i]
-        render, pixels = render_training(splats, camera, ticks, degree)
+        trajectory = shutter(camera.code()) if shutter is not None else ticks
+        render, pixels = render_training(splats, camera, trajectory, degree)
         if step <= adc_end:
             pixels.retain_grad()
         image = render.rgb.permute(2, 0, 1)[None].contiguous()
@@ -136,10 +165,17 @@ def refine(sequence, manifest, output, iterations):
         scales = splats["scales"]
         ratio_loss = (scales.amax(1) - scales.amin(1) - math.log(10.)).clamp_min(0).square().mean()
         loss = image_loss + ratio_loss
+        if shutter is not None:
+            loss = loss + TIME_CONFIG.ode_reg_weight * residual_penalty(trajectory)
         loss.backward()
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
-        camera.step(.02**progress)
+        decay = .02**progress
+        camera.step(decay)
+        if shutter is not None:
+            field_optimizer.param_groups[0]["lr"] = TIME_CONFIG.ode_lr * decay
+            field_optimizer.step()
+            field_optimizer.zero_grad(set_to_none=True)
         with torch.no_grad():
             if step <= adc_end:
                 grad = ndc_position_gradient(pixels.grad, camera.view.width, camera.view.height)
@@ -172,7 +208,13 @@ def refine(sequence, manifest, output, iterations):
         write_json(output / "tracked_info.json", {"cameras": [
             dict(uid=i, pose=w2c(*cameras[i].pose()).tolist(), raw_pose=record["raw_pose"])
             for i, record in zip(indices, poses)]})
-        save_motion(output, lambda i, _: cameras[i].motion(), indices)
+        if shutter is None:
+            save_motion(output, lambda i, _: cameras[i].motion(), indices)
+        else:
+            config.update(exposure_model="time_shutter", shutter_intervals=4, ode_lr=TIME_CONFIG.ode_lr,
+                          ode_code_lr=TIME_CONFIG.ode_code_lr, ode_reg_weight=TIME_CONFIG.ode_reg_weight)
+            shutter.save_motion(output, {i: c.code() for i, c in cameras.items()},
+                                {i: c.view.exposure for i, c in cameras.items()})
     write_json(output / "control.json", config)
     (output / "config.yaml").write_text(yaml.safe_dump({"Model": {"use_anti_aliasing": True}, "Offline": config}))
     write_json(output / "summary.json", summary)

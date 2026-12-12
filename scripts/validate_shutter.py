@@ -1,9 +1,13 @@
-"""Re-render the blurred training views with the saved cameras and three shutters.
+"""Re-render the blurred training views with the saved cameras and shutters.
 
-This diagnostic compares the observation models on a frozen map. It does not
-optimize the test cameras or estimate sharp-view generalization.
+For time shutters, compare a sharp view, a single exposure ellipse and
+four depth-sorted intervals on the same learned path. The linear_only
+control drops the MLP residual in the snapshot's own renderer. Historical snapshots
+keep their original sharp, ellipse and analytic chord comparison. These
+are frozen training-image scores, not sharp-view generalization metrics.
 """
 import argparse
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,13 +16,88 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from romo_gs.cuda_renderer import rasterize
+from romo_gs.cuda_renderer import project_shutter_nodes, rasterize
 from romo_gs.frozen_map import load_splats
-from romo_gs.geometry import eval_sh
+from romo_gs.geometry import eval_sh, se3_exp
 from romo_gs.mapping_io import COLOR_TRANSFER, ONLINE_DIR, load_native_sequence, write_json
+from romo_gs.ode import ODEConfig
 from romo_gs.protocol import SCENES
 from romo_gs.render import tile_lists
+from romo_gs.shutter import render_ode
 from romo_gs.stream_mapping import project_shutter
+from romo_gs.time_shutter import TimeShutter, exposure_moments
+
+
+def compose_poses(view, twists):
+    rb, tb = se3_exp(twists)
+    return view.rotation @ rb, view.center + tb @ view.rotation.T
+
+
+def time_poses(shutter, movement, view):
+    """Verify both saved motion components, then apply the full twist once to the saved midpoint."""
+    if movement["node_times"] != [0., .25, .5, .75, 1.] or movement["exposure_seconds"] != view.exposure:
+        raise ValueError("Inconsistent shutter timing")
+    code = view.center.new_tensor(movement["condition_code"])
+    velocity = code.new_tensor(movement["velocity"] + movement["angular"])
+    if (code.shape != (ODEConfig().ode_cond_dim,) or velocity.shape != (6,) or not torch.isfinite(code).all()
+            or not torch.allclose(code[:6], velocity * view.exposure)):
+        raise ValueError("Inconsistent shutter code and velocity")
+    twists = shutter(code)
+    saved = code.new_tensor(movement["residual_body_twists"])
+    residuals = twists - (shutter.times[::2] - .5) * code[:6]
+    if saved.shape != twists.shape or not torch.allclose(residuals, saved, atol=1e-6):
+        raise ValueError("Saved residual twists disagree with the time field")
+    return compose_poses(view, twists)
+
+
+def time_ellipse(splats, colors, poses, view):
+    nodes = project_shutter_nodes(splats["means"], splats["quats"], splats["scales"].exp(),
+                                  *poses, view.intrinsics, view.height, view.width)
+    xy, z, cov, conic, gain = exposure_moments(*nodes)
+    alpha = splats["opacities"].sigmoid() * gain
+    z = torch.where(alpha >= 1/255, z, 0.)
+    r2 = (2*(255*alpha).clamp_min(1.).log()).clamp(min=.01, max=3.5**2)
+    return xy, conic, torch.zeros_like(xy), z, alpha, colors, cov * (r2[:, None] / 3.5**2)
+
+
+def predictions(splats, colors, view, ticks, movement, shutter, replay):
+    """Use a common sharp midpoint and the two compatible exposure models."""
+    means = splats["means"]
+    quats, scales, opacities = (splats[k] for k in ("quats", "scales", "opacities"))
+
+    def chord(displacement, moments=False):
+        projection, _ = project_shutter(
+            view.rotation, view.center, view.intrinsics, view.height, view.width, ticks, displacement,
+            means, quats, scales, opacities, colors, moments=moments)
+        return projection
+
+    def composite(projection, exposure=0.):
+        xy, _, sweep, z, _, _, bound = projection
+        tiles = tile_lists(xy, sweep, z, bound, exposure, view.height, view.width, 8, compact=True)
+        mode = "analytic" if exposure else "sharp"
+        return rasterize(projection, tiles, view.height, view.width, exposure, mode, 5, None, COLOR_TRANSFER).rgb
+
+    def render_time(poses, model):
+        if model == "ellipse":
+            return composite(time_ellipse(splats, colors, poses, view))
+        if model != "layered":
+            raise ValueError("Unknown time shutter renderer")
+        layered, _ = render_ode(means, quats, scales.exp(), opacities.sigmoid(), colors, poses,
+                                view, ODEConfig(), COLOR_TRANSFER)
+        return layered.rgb
+
+    yield "sharp", composite(chord(means.new_zeros(6)))
+    if shutter is None:
+        motion = means.new_tensor(movement["velocity"] + movement["angular"]) * movement["exposure_seconds"]
+        yield "ellipse", composite(chord(motion, moments=True))
+        yield "integral", composite(chord(motion), 1.)
+    else:
+        poses = time_poses(shutter, movement, view)
+        yield "ellipse", render_time(poses, "ellipse")
+        yield "layered", render_time(poses, "layered")
+        # Keep the optimized linear sweep and midpoint. Only remove the MLP term.
+        sweep = means.new_tensor(movement["condition_code"][:6])
+        yield "linear_only", render_time(compose_poses(view, ticks * sweep), replay)
 
 
 @torch.no_grad()
@@ -32,34 +111,31 @@ def score(folder, manifest, sequence):
     coeffs = torch.cat((splats["sh0"], splats["sh_rest"][:, :(degree+1)**2-1]), dim=1)
     poses = json.loads((folder / "tracked_info.json").read_text())["cameras"]
     motions = json.loads((folder / "camera_motion.json").read_text())
+    shutter = replay = None
+    if control.get("exposure_model") == "time_shutter":
+        shutter = TimeShutter.load(folder, means.device).eval()
+        replay = {"stream": "ellipse", "refine": "layered"}[control["trainer"]]
+        if control["shutter_intervals"] != (1 if replay == "ellipse" else 4):
+            raise ValueError("Unexpected shutter interval count")
     ticks = torch.arange(-2, 3, device=means.device)[:, None] * .25
     frames = []
     for i, record, movement in zip(sequence.train_ids, poses, motions, strict=True):
         if i != record["uid"] or i != movement["dataset_index"]:
             raise ValueError("Expected training views in capture order")
         obs = sequence.load(i, 0, "cuda")
-        view = obs.camera
-        height, width = view.height, view.width
         mat = means.new_tensor(record["pose"])
         rotation = mat[:3, :3].T
         center = -(rotation @ mat[:3, 3])
+        view = replace(obs.camera, rotation=rotation, center=center, antialias=True)
         colors = eval_sh(degree, coeffs, F.normalize(means - center, dim=-1))
-        motion = means.new_tensor(movement["velocity"] + movement["angular"]) * movement["exposure_seconds"]
         psnr = {}
-        for name in ("sharp", "ellipse", "integral"):
-            displacement = torch.zeros_like(motion) if name == "sharp" else motion
-            projection, _ = project_shutter(
-                rotation, center, view.intrinsics, height, width, ticks, displacement,
-                means, splats["quats"], splats["scales"], splats["opacities"], colors,
-                moments=name == "ellipse")
-            xy, _, sweep, z, _, _, bound = projection
-            exposure = float(name == "integral")
-            tiles = tile_lists(xy, sweep, z, bound, exposure, height, width, 8, compact=True)
-            mode = "analytic" if exposure else "sharp"
-            prediction = rasterize(projection, tiles, height, width, exposure, mode, 5, None, COLOR_TRANSFER)
-            psnr[name] = float(-10 * torch.log10((prediction.rgb - obs.rgb).square().mean().clamp_min(1e-12)))
+        for name, rgb in predictions(splats, colors, view, ticks, movement, shutter, replay):
+            psnr[name] = float(-10 * torch.log10((rgb - obs.rgb).square().mean().clamp_min(1e-12)))
         frames.append(dict(frame=sequence.records[i]["physical_dataset_index"], psnr=psnr))
-    return dict(frames=frames, mean={key: np.mean([v["psnr"][key] for v in frames]) for key in frames[0]["psnr"]})
+    result = dict(frames=frames, mean={key: np.mean([v["psnr"][key] for v in frames]) for key in frames[0]["psnr"]})
+    if shutter is not None:
+        result["replay_model"] = replay
+    return result
 
 
 def main():
@@ -80,9 +156,13 @@ def main():
                 print(name, stage, scenes[name][stage]["mean"], flush=True)
     if not scenes or not all("online" in row for row in scenes.values()):
         parser.error("Expected at least one complete online snapshot")
-    means = {stage: {k: np.mean([scene[stage]["mean"][k] for scene in scenes.values()])
-                     for k in ("sharp", "ellipse", "integral")}
-             for stage in ("online", "offline") if all(stage in scene for scene in scenes.values())}
+    means = {}
+    for stage in ("online", "offline"):
+        if all(stage in scene for scene in scenes.values()):
+            rows = [scene[stage]["mean"] for scene in scenes.values()]
+            if any(row.keys() != rows[0].keys() for row in rows):
+                parser.error("Cannot average mixed shutter models at the same stage")
+            means[stage] = {k: np.mean([row[k] for row in rows]) for k in rows[0]}
     write_json(args.experiment / "shutter.json", dict(
         metric="PSNR vs. blurred training RGB (dB), frozen map and camera parameters",
         equal_weight_scene_means=means, scenes=scenes))

@@ -219,6 +219,7 @@ def main():
     source.add_argument("--orb", action="store_true", help="Track the blurred prefix with ORB instead of UltimateSLAM")
     source.add_argument("--capture", type=Path, help="Replay a matching training-only ORB capture")
     parser.add_argument("--steps", type=int, default=3000)
+    parser.add_argument("--ode-stateful", action="store_true", help="Use the original state-conditioned field")
     args = parser.parse_args()
     cv2.setNumThreads(2)
     scene, output = args.scene.resolve(), args.output.resolve()
@@ -233,6 +234,7 @@ def main():
     metrics = Metrics("cuda")
     records = sequence.records
     results = dict(scene="/".join(scene.parts[-3:]), source=sequence.source, steps=args.steps, seed=7,
+                   ode_stateful=args.ode_stateful,
                    train=[r["physical_dataset_index"] for r in records], test=test,
                    exposure_ms=[r["exposure"]*1000 for r in records],
                    intrinsics=sequence.intrinsics.tolist(), resolution=size,
@@ -241,7 +243,8 @@ def main():
         with TemporaryDirectory(dir=output) as tmp:
             run = Path(tmp)/"map"
             torch.cuda.synchronize()
-            stats = train(sequence, manifest, run, ODEConfig(ode_midpoint=label == "midpoint"), seed=7,
+            cfg = ODEConfig(ode_midpoint=label == "midpoint", ode_stateful=args.ode_stateful)
+            stats = train(sequence, manifest, run, cfg, seed=7,
                           iterations=args.steps, sh_degree=3, base_velocity="zero", pose_lr=None, pose_rot_lr=.0005,
                           max_gaussians=300000, densify_grad_threshold=.0002)
             scores = evaluate(scene, run, sequence, test, size, metrics)

@@ -24,6 +24,7 @@ class ODEConfig:
     ode_radius: float = 3.5
     ode_code_lr: float = 5e-3
     ode_midpoint: bool = False
+    ode_stateful: bool = False
 
     def __post_init__(self):
         if self.ode_hidden_dim < 1 or self.ode_cond_dim < 1 or self.ode_quad_points not in (5, 7):
@@ -38,20 +39,53 @@ class ODEConfig:
             raise ValueError("Invalid ODE radius, subdivision threshold, rate or regularization weight")
 
 
+def _make_field(config, state_dim):
+    width = config.ode_hidden_dim
+    field = nn.Sequential(
+        nn.Linear(state_dim + 1 + config.ode_cond_dim, width), nn.SiLU(),
+        nn.Linear(width, width), nn.SiLU(), nn.Linear(width, 6),
+    )
+    nn.init.zeros_(field[-1].weight)
+    nn.init.zeros_(field[-1].bias)
+    return field
+
+
+def make_time_field(config):
+    """Predict a six-dimensional twist rate from normalized time and frame code."""
+    return _make_field(config, 0)
+
+
+def integrate_rates(field, code, times):
+    """Integrate from u=1/2 to five shutter nodes for codes shaped [..., C].
+
+    For a state-independent rate, RK4 reduces to Simpson's rule on each
+    quarter. All four intervals share a single evaluation on the nine ticks.
+    """
+    batch = code.shape[:-1]
+    inputs = torch.cat((times.expand(*batch, 9, 1), code.unsqueeze(-2).expand(*batch, 9, -1)), -1)
+    rates = field(inputs)
+    steps = (rates[..., :-2:2, :] + 4 * rates[..., 1::2, :] + rates[..., 2::2, :]) / 24
+    a, b, c, d = steps.unbind(-2)
+    return torch.stack((-(a + b), -b, torch.zeros_like(b), c, c + d), -2)
+
+
 class ResidualMotion(nn.Module):
     def __init__(self, frames, config):
         super().__init__()
-        cond, width = config.ode_cond_dim, config.ode_hidden_dim
+        cond = config.ode_cond_dim
         # Independent parameters keep Adam moments and step counts local to visited frames.
         self.codes = nn.ParameterList([nn.Parameter(torch.zeros(cond)) for _ in range(frames)])
         self.register_buffer("step_sizes", torch.tensor([[-0.25], [0.25]]), persistent=False)
-        self.field = nn.Sequential(
-            nn.Linear(7 + cond, width), nn.SiLU(), nn.Linear(width, width), nn.SiLU(), nn.Linear(width, 6)
-        )
-        nn.init.zeros_(self.field[-1].weight)
-        nn.init.zeros_(self.field[-1].bias)
+        self.register_buffer("times", torch.linspace(0, 1, 9)[:, None], persistent=False)
+        self.stateful = config.ode_stateful
+        self.field = _make_field(config, 6) if self.stateful else make_time_field(config)
 
     def forward(self, index, initial=None):
+        if not self.stateful:
+            code = self.codes[index] if isinstance(index, int) else torch.stack([self.codes[i] for i in index])
+            nodes = integrate_rates(self.field, code, self.times)
+            return nodes if initial is None else nodes + initial.reshape(*code.shape[:-1], 1, 6)
+
         # Both RK4 directions and all active frames share the eight MLP calls.
         if isinstance(index, int):
             code = self.codes[index].expand(2, -1)

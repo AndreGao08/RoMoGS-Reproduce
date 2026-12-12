@@ -115,6 +115,8 @@ def add_training_arguments(parser):
     ode.add_argument("--ode-code-lr", type=float, default=defaults.ode_code_lr,
                         help="Per-frame ODE condition code learning rate")
     ode.add_argument("--ode-reg-weight", type=float, default=defaults.ode_reg_weight)
+    ode.add_argument("--ode-stateful", action="store_true",
+                     help="Use the original state-dependent RK4 motion field")
     ode.add_argument("--ode-midpoint", action="store_true",
                      help="Reproduce the original fixed-depth ODE quadrature for comparison")
     ode.add_argument("--ode-radius", type=float, default=defaults.ode_radius)

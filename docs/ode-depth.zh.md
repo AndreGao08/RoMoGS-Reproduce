@@ -1,5 +1,7 @@
 # RoMo-GS 如何在一次曝光里处理深度变化
 
+> 本文保存了 8412b7b 的状态相关 ODE 对照。新版默认采用[方案 B 的时间速率场](time-shutter.zh.md)，并已将深度变化纳入实时主线。下方历史命令显式使用 `--ode-stateful`。
+
 **相机在移动，离镜头近的高斯会变大，前景和背景还可能交换位置。** 我们沿用 ODE 已经算出的五个相机位姿，把一次曝光划成四小段。每段更新投影大小和遮挡顺序，先合成该段看到的画面，最后把四段画面平均。清晰出图时只需在指定相机位姿渲染一次。
 
 **关键结果**　对 41 次独立渲染形成的数值参考，期望深度相对误差降低 82.1%。五场景离线训练 3,000 步的平均耗时减少 37.4%。清晰图 PSNR 在传递相邻训练位姿修正后提高 0.148 dB，在原始 ORB 测试位姿下下降 0.136 dB。
@@ -185,7 +187,7 @@ Pool 的在线 MODP 在 29 个训练帧上完成了插点、相机更新、导�
 ```bash
 manifest=outputs/opt-15399ef/live/blurpool/input/sequence.json
 for mode in midpoint layered; do
-  flags=()
+  flags=(--ode-stateful)
   if [ "$mode" = midpoint ]; then flags+=(--ode-midpoint); fi
   out=outputs/ode-pool-$mode
   python -m romo_gs.mapping --manifest "$manifest" --output "$out" \
@@ -208,10 +210,10 @@ python -m scripts.validate_ode outputs/seed7-ode-offline30k-b4d0eb6/blur* \
 
 ```bash
 data=/media/gao/disk/motion_3dgs_dataset
-python -m scripts.validate_gen3 "$data/gen3_handheld/10ms/speed1" --output outputs/uslam-10
-python -m scripts.validate_gen3 "$data/gen3_handheld/50ms/speed1" --output outputs/uslam-50
-python -m scripts.validate_gen3 "$data/gen3_droneflight/readingcorner/speed1" --output outputs/uslam-rc
-python -m scripts.validate_gen3 "$data/gen3_handheld/10ms/speed1" --orb --output outputs/orb-10
+python -m scripts.validate_gen3 --ode-stateful "$data/gen3_handheld/10ms/speed1" --output outputs/uslam-10
+python -m scripts.validate_gen3 --ode-stateful "$data/gen3_handheld/50ms/speed1" --output outputs/uslam-50
+python -m scripts.validate_gen3 --ode-stateful "$data/gen3_droneflight/readingcorner/speed1" --output outputs/uslam-rc
+python -m scripts.validate_gen3 --ode-stateful "$data/gen3_handheld/10ms/speed1" --orb --output outputs/orb-10
 ```
 
 ## 5. 从哪几行代码开始读

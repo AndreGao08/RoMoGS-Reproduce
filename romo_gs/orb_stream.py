@@ -17,6 +17,9 @@ from .sequence import Observation, rgb_image, verify_tracking_only_holdout
 
 
 UPDATES = "orb_poses.tsv.updates.tsv"
+# Keep the asynchronous local mapper from receiving a burst at startup or
+# immediately after held-out frames. Sensor timestamps still advance at 30 Hz.
+MIN_WALL_INTERVAL_MS = 65
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,8 @@ def live(raw, images, k, size, tracker, vocabulary, bootstrap):
     config.write_text(orb_config(k, size))
     schedule.write_text("".join(f"{i}\t{i / FPS:.9f}\t{p}\n" for i, p in enumerate(images)))
     poses, points = raw / "orb_poses.tsv", raw / "orb_landmarks.tsv"
-    cmd = [tracker, vocabulary, config, schedule, poses, points, "--stream"]
+    cmd = [tracker, vocabulary, config, schedule, poses, points, "--stream",
+           "--min-wall-interval-ms", str(MIN_WALL_INTERVAL_MS)]
     env = dict(os.environ, ROMO_ORB_CALIBRATED_BOOTSTRAP=str(int(bootstrap)))
     with (raw / "orb.log").open("w") as log, subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stdin=subprocess.PIPE, stderr=log, text=True, env=env) as proc:
