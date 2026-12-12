@@ -9,9 +9,8 @@ import yaml
 
 from .cuda_renderer import extension, project_ode, render_ellipses
 from .frozen_map import save_model
-from .geometry import SH0, so3_exp
+from .geometry import SH0, se3_exp, so3_exp
 from .mapping_io import ONLINE_DIR, save_motion, write_json
-from .ode import se3_exp
 from .protocol import FRAME_COUNT, TRAIN_IDS
 
 
@@ -173,7 +172,7 @@ class OnlineMap:
         self.render = projection_graph(self.splats, *size, self.ticks, self.pivot, self.bases, self.owners)
         rates = dict(rays=.00016, quats=.01, scales=.025, opacities=.12, rgb=.018)
         self.optimizer = torch.optim.Adam([dict(name=k, params=[p], lr=rates[k])
-                                           for k, p in self.splats.items()], eps=1e-15, foreach=False)
+                                           for k, p in self.splats.items()], betas=(.65, .99), eps=1e-15, foreach=False)
 
     def update(self, obs):
         from fused_ssim import fused_ssim
@@ -197,7 +196,7 @@ class OnlineMap:
         if not self.frames:
             motion[3] = .001
         camera = pose, motion.requires_grad_()
-        camera_opt = torch.optim.Adam([dict(params=[pose], lr=.00085 if self.frames else 0.),
+        camera_opt = torch.optim.Adam([dict(params=[pose], lr=.001 if self.frames else 0.),
                                        dict(params=[motion], lr=.0015)], foreach=False)
         with torch.no_grad():
             predicted = self.render(view, camera) if self.frames else None
@@ -210,8 +209,12 @@ class OnlineMap:
         self.count = end
         self.frames[obs.index] = (view, obs.rgb.permute(2, 0, 1)[None].contiguous(), camera, camera_opt)
         ids = list(self.frames)
+        # Cover the whole history before repeating views in the replay slots.
+        replay = []
         for step in range(self.steps):
-            i = obs.index if step % 6 == 0 else ids[self.rng.integers(len(ids))]
+            if not replay:
+                replay = self.rng.permutation(ids).tolist()
+            i = obs.index if step % 6 == 0 else replay.pop()
             v, ref, params, opt = self.frames[i]
             pred = self.render(v, params).permute(2, 0, 1)[None].contiguous()
             loss = .8 * (pred - ref).abs().mean() + .2 * (1 - fused_ssim(pred, ref))
@@ -242,6 +245,7 @@ class OnlineMap:
         write_json(dest / "control.json", dict(
             trainer="stream", exposure_model="shutter_moments", seed=self.seed, steps=self.steps,
             center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
+            replay="shuffled", map_betas=self.optimizer.defaults["betas"],
             initial_points=INITIAL_POINTS, points_per_frame=POINTS_PER_FRAME,
             anchor_index=next(iter(self.frames)), training_dataset_indices=list(self.frames),
             manifest_sha256=sha256(manifest.read_bytes()).hexdigest()))

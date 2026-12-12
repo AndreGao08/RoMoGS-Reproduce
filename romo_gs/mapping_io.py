@@ -4,7 +4,6 @@ import json
 import numpy as np
 import torch
 
-from .ode import residual_penalty
 from .sequence import Sequence, verify_tracking_only_holdout
 
 # Historical directory and timing keys are shared with archived report readers.
@@ -43,6 +42,9 @@ def load_native_sequence(path):
 
 @torch.no_grad()
 def save_motion(output, camera_motion, train_ids, ode=None):
+    if ode is not None:
+        from .ode import residual_penalty
+
     ref = torch.empty(0, device="cuda")
     rows = []
     for uid in train_ids:

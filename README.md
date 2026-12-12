@@ -4,14 +4,14 @@ A moving camera sweeps each projected Gaussian across the image. **Online mappin
 
 ![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
 
-[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/anchor-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/stream-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
 
 ## Quick start
 
 Use the [reference environment](#reproduce-the-historical-baselines) or [build dependencies](scripts/orb/README.md#building-dependencies). Put `--stream` first. Choose a fresh directory. Add `--scene blurwine` for a single scene.
 
 ```bash
-# Live tracking, 40 updates per mapped frame, only the online snapshot.
+# Live tracking, 46 updates per mapped frame, only the online snapshot.
 scripts/run_orb_romo.sh --stream --output outputs/my-live-run
 
 # Continue the same map. The online snapshot is immutable.
@@ -19,6 +19,9 @@ scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-
 
 # Or collect, refine and score both snapshots in one command.
 scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 10000
+
+# Optional diagnostic in the configured environment. Writes one small JSON file.
+python -m scripts.validate_shutter outputs/my-paired-run
 ```
 
 Each frame starts at the **current TrackMonocular return** in ORB coordinates. The stream retains that original pose. If local BA revises an earlier training keyframe, its replay camera and all Gaussian centers initialized from that view follow the new pose. The centers use source-camera rays and log depth until export. The tracker skips uninitialized visits and the mapper stops on loss of its active map. The existing [ORB-SLAM3 patches](scripts/orb/README.md) provide frame snapshots and calibrated two-view initialization, the latter disabled for Cozy2Room.
@@ -29,18 +32,18 @@ Use `--no-eval` to avoid test fitting during collection. Use `--captures outputs
 
 ## Direct ORB results
 
-[Live results](docs/validation/anchor-results.md) · [Controlled comparisons](docs/validation/anchor-ablations.json) · [Previous direct baseline](docs/validation/direct-orb-results.md)
+[Latest paired run](docs/validation/stream-results.md) · [Replay and kernel measurements](docs/validation/online-budget.json) · [Earlier 40-step run](docs/validation/anchor-results.md) · [First direct baseline](docs/validation/direct-orb-results.md)
 
-After switching to stable CUB pair sorting and an RGB-only online render path, a [separate live run](docs/validation/anchor-speed.json) on the RTX 4090 D and i9-14900KF processed **11.25 training frames/s** (10.85–11.80 across scenes) and 13.46 inputs/s. The pooled P95 interval was 117.0 ms. PSNR was 20.239 dB at the original ORB cameras, 22.140 dB with transferred corrections and 23.330 dB with test fitting. Replaying the earlier packets without tracking reached 12.99 training frames/s. The live runs have different tracker outputs.
-
-The earlier paired run on the same machine covered 170 tracking visits in 13.958 s. It processed **12.18 inputs/s** and **10.17 training frames/s** across 142 mapped frames. Individual scenes ranged from 10.10 to 10.33 mapped FPS. The pooled P95 interval was 121.9 ms. Timing includes tracking, input preparation and synchronized mapping. It excludes 2.66–2.78 s of per-scene setup, final export, BA and scoring. This implementation targets short 600 × 400 sequences with up to 81,200 online Gaussians.
+The 46-update run on an RTX 4090 D and i9-14900KF covered 170 tracking visits in 13.081 s. It processed **13.00 inputs/s** and **10.86 mapped frames/s** across 142 training frames. All five scenes exceeded 10 mapped FPS (10.42–11.31). The pooled P95 interval was 119.6 ms. Timing includes tracking, loading and GPU-synchronized mapping. It excludes 2.68–2.84 s of per-scene setup, export, offline BA and scoring. The implementation targets short 600 × 400 sequences with up to 81,200 online Gaussians.
 
 | Five-scene PSNR in dB | Original ORB | Transferred correction | Fitted to test RGB | Cumulative s / scene |
 |---|---:|---:|---:|---:|
-| Online | 19.907 | 21.497 | 23.354 | 2.79 |
-| Offline, 10,000 BA steps | 20.070 | 23.298 | 28.131 | 132.46 |
+| Online | 19.863 | 22.388 | 23.944 | 2.62 |
+| Offline, 10,000 BA steps | 20.139 | 24.544 | 27.432 | 128.25 |
 
-Scores average four covered test views per scene, frames 8, 16, 24 and 32. No scene had a direct pose at frame 0. The transfer diagnostic interpolates corrections from two neighboring training cameras, including a later frame. It never fits test RGB. All five scenes improved after pose fitting. At unchanged ORB poses, mean LPIPS improved from 0.342 to 0.165 while PSNR declined in Pool and Tanabata. These results do not establish parity with BAD-Gaussians. The historical runs below used a trajectory exported after the whole sequence and covered 24 views.
+All five scenes lack a direct pose for frame 0. The report averages frames 8, 16, 24 and 32 for each scene, then averages scenes. Pose transfer interpolates corrections from two training cameras, including one later frame. Fitting the camera to the same image used for scoring measures map quality after alignment. The system still trails the published BAD-Gaussians reference online. Camera protocols and test coverage differ. Historical results below use trajectories exported after the complete sequence and 24 test views.
+
+For the frozen online map, modeling the shutter raises training-view PSNR against blurred RGB from 25.507 to 29.168 dB. On the frozen offline map the analytic integral scores 37.453 dB, compared with 35.012 dB for the ellipse. These [training-view diagnostics](docs/validation/stream-shutter.json) measure how well each model explains the observations. The table above evaluates held-out sharp views of the maps saved at the end of each stage.
 
 ## Historical training modes
 

@@ -149,7 +149,7 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
     const int end = inside ? last[pixel] : -1;
     const float4 grad = reinterpret_cast<const float4*>(output_grad)[pixel];
     float t = state[pixel * 4 + 3];
-    float sr = 0, sg = 0, sb = 0, suffix_t = 1;
+    float suffix = grad.w;
     const int start = offsets[index];
     int warp_end = end;
     #pragma unroll
@@ -171,12 +171,10 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
                 const float alpha = fminf(raw, max_alpha);
                 const float stay = 1 - alpha;
                 t /= stay;
-                const float d_alpha = t * (grad.x * (s[8] - sr) + grad.y * (s[9] - sg)
-                                            + grad.z * (s[10] - sb) - grad.w * suffix_t);
-                sr = fmaf(stay, sr, alpha * s[8]);
-                sg = fmaf(stay, sg, alpha * s[9]);
-                sb = fmaf(stay, sb, alpha * s[10]);
-                suffix_t *= stay;
+                const float value = fmaf(grad.x, s[8], fmaf(grad.y, s[9], grad.z * s[10]));
+                const float delta = value - suffix;
+                const float d_alpha = t * delta;
+                suffix = fmaf(alpha, delta, suffix);
 
                 derivatives[8] = grad.x * t * alpha;
                 derivatives[9] = grad.y * t * alpha;
@@ -204,10 +202,31 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
         }
         if (!__any_sync(0xffffffff, contributes))
             continue;
+        // Reduce eight partials across a warp. Each butterfly exchanges
+        // the half of the channels that belongs to the opposite lane.
+        const int lane = threadIdx.x & 31;
+        float sums[8] = {derivatives[0], derivatives[1], derivatives[2], derivatives[3],
+                         derivatives[4], derivatives[7], derivatives[8], derivatives[9]};
         #pragma unroll
-        for (int k = 0; k < channels; ++k)
-            if (analytic || (k != 5 && k != 6))
-                add_warp(output + channels * id + k, derivatives[k]);
+        for (int bit = 4; bit; bit >>= 1) {
+            #pragma unroll
+            for (int k = 0; k < bit; ++k) {
+                const float keep = lane & bit ? sums[k + bit] : sums[k];
+                const float send = lane & bit ? sums[k] : sums[k + bit];
+                sums[k] = keep + __shfl_xor_sync(0xffffffff, send, bit);
+            }
+        }
+        float sum = sums[0];
+        sum += __shfl_down_sync(0xffffffff, sum, 8);
+        sum += __shfl_down_sync(0xffffffff, sum, 16);
+        float* out = output + channels * id;
+        if (lane < 8 && sum != 0)
+            atomicAdd(out + (lane < 5 ? lane : lane + 2), sum);
+        add_warp(out + 10, derivatives[10]);
+        if constexpr (analytic) {
+            add_warp(out + 5, derivatives[5]);
+            add_warp(out + 6, derivatives[6]);
+        }
         if (score != nullptr)
             add_warp(score + id, derivatives[7] * derivatives[7]);
         if (observed != nullptr && (threadIdx.x & 31) == 0)

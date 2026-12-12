@@ -55,7 +55,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scene", choices=SCENES, action="append")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--steps", type=int, default=40, help="Single-view updates per mapped frame")
+    parser.add_argument("--steps", type=int, default=46, help="Single-view updates per mapped frame")
     parser.add_argument("--refine-steps", type=int, default=0, help="Offline BA iterations after online mapping")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--captures", type=Path, help="Replay saved per-visit ORB snapshots")

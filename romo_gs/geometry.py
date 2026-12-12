@@ -34,6 +34,17 @@ def so3_exp(vector):
     return identity + a[..., None] * skew + b[..., None] * (skew @ skew)
 
 
+def se3_exp(twist):
+    """SE(3) exponential for body translation followed by rotation coordinates."""
+    v, w = twist.split(3, dim=-1)
+    t2 = w.square().sum(-1, keepdim=True)
+    t = t2.clamp_min(1e-12).sqrt()
+    b = 0.5 * torch.sinc(t / (2 * torch.pi)).square()
+    c = torch.where(t2 < 0.01, 1 / 6 - t2 / 120 + t2.square() / 5040, (t - t.sin()) / t.pow(3))
+    cross = torch.linalg.cross(w, v)
+    return so3_exp(w), v + b * cross + c * torch.linalg.cross(w, cross)
+
+
 def basis_from_quaternion(rotation, scale):
     q = F.normalize(rotation, dim=-1)
     w, x, y, z = q.unbind(-1)

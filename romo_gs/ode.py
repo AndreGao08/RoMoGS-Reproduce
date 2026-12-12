@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .geometry import so3_exp
+from .geometry import se3_exp
 from .render import quadratic
 
 
@@ -84,17 +84,6 @@ def residual_penalty(nodes):
     # Second differences in normalized shutter time leave affine twists unpenalized.
     acceleration = nodes.diff(n=2, dim=-2) * 16
     return acceleration.square().mean()
-
-
-def se3_exp(twist):
-    """SE(3) exponential for body translation followed by rotation coordinates."""
-    v, w = twist.split(3, dim=-1)
-    t2 = w.square().sum(-1, keepdim=True)
-    t = t2.clamp_min(1e-12).sqrt()
-    b = 0.5 * torch.sinc(t / (2 * torch.pi)).square()
-    c = torch.where(t2 < 0.01, 1 / 6 - t2 / 120 + t2.square() / 5040, (t - t.sin()) / t.pow(3))
-    cross = torch.linalg.cross(w, v)
-    return so3_exp(w), v + b * cross + c * torch.linalg.cross(w, cross)
 
 
 class ODECameraCompensator:

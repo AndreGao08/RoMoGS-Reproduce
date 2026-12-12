@@ -263,3 +263,44 @@ def test_compact_ellipses_match_reference_sort_and_gradients(empty):
     left = torch.autograd.grad(expected.rgb.square().sum(), params)
     right = torch.autograd.grad(actual.square().sum(), params)
     torch.testing.assert_close(left, right)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA backward required")
+@pytest.mark.parametrize("analytic,tile", [(False, 8), (True, 16)])
+def test_warp_gradients_against_dense_compositing(analytic, tile):
+    """Exercise all channels, including a nonzero gradient on transmittance."""
+    from romo_gs.cuda_renderer import _Composite
+
+    h, w, n = 13, 17, 21
+    rng = torch.Generator(device="cuda").manual_seed(173)
+    values = torch.rand(n, 11, device="cuda", generator=rng)
+    values[:, :2] *= values.new_tensor([w, h])
+    values[:, 2:5] = values.new_tensor([.32, -.06, .55])
+    values[:, 5:7] = (values[:, 5:7] - .5) * (5. if analytic else 0.)
+    values[:, 7] *= .7
+    values.requires_grad_()
+    tiles = ((h + tile - 1) // tile) * ((w + tile - 1) // tile)
+    ids = torch.arange(n, dtype=torch.int32, device="cuda").repeat(tiles)
+    offsets = torch.arange(tiles + 1, dtype=torch.int32, device="cuda") * n
+    actual = _Composite.apply(values, ids, offsets, values.new_empty(0),
+                              (h, w, tile), 0., analytic, None, None)
+
+    # Independently integrate each footprint, then composite front to back.
+    y, x = torch.meshgrid(torch.arange(h, device="cuda"), torch.arange(w, device="cuda"), indexing="ij")
+    nodes, weights = np.polynomial.legendre.leggauss(24)
+    u = values.new_tensor(nodes / 2)
+    px, py, xx, xy, yy, vx, vy, a = values[:, :8, None, None, None].unbind(1)
+    dx = px - x[..., None] + u * vx
+    dy = py - y[..., None] + u * vy
+    kernel = (-.5 * (xx*dx*dx + 2*xy*dx*dy + yy*dy*dy)).exp()
+    alpha = a[..., 0] * (kernel @ values.new_tensor(weights / 2))
+    alpha = torch.where(alpha >= 1/255, alpha, 0.)
+    remaining = (1 - alpha).cumprod(0)
+    incoming = torch.cat((torch.ones_like(remaining[:1]), remaining[:-1]))
+    rgb = torch.einsum("nhw,nc->hwc", alpha * incoming, values[:, 8:])
+    expected = torch.cat((rgb, remaining[-1, ..., None]), dim=2)
+    torch.testing.assert_close(actual, expected, atol=2e-6, rtol=1e-5)
+    gradient = torch.randn(actual.shape, device="cuda", generator=rng)
+    reference, = torch.autograd.grad(expected, values, gradient)
+    computed, = torch.autograd.grad(actual, values, gradient)
+    torch.testing.assert_close(computed, reference, atol=1e-5, rtol=1e-4)

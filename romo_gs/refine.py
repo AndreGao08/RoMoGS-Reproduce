@@ -11,10 +11,10 @@ import torch.nn.functional as F
 import yaml
 
 from .cuda_renderer import rasterize
+from .density import density_control, ndc_position_gradient, scene_optimizer
 from .frozen_map import load_splats, save_model
 from .geometry import eval_sh
 from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
-from .offline_ode import density_control, ndc_position_gradient, scene_optimizer
 from .render import tile_lists
 from .stream_mapping import midpoint, project_shutter, w2c
 

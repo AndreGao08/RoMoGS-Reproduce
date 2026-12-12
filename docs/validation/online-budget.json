@@ -1,0 +1,480 @@
+{
+  "seed": 7,
+  "captures": "anchor-ablations.json online.capture_sha256",
+  "fields": [
+    "native_psnr",
+    "transfer_psnr",
+    "transfer_ssim",
+    "transfer_lpips",
+    "center_rmse_percent",
+    "rotation_rmse_deg"
+  ],
+  "notes": "Development sweeps on saved visits. Timing excludes tracking. Scores are means over test views 8/16/24/32. The rounded scores are checked within 0.00012 of their equal-weight mean.",
+  "trials": {
+    "shuffle": {
+      "description": "Uniform replay without replacement between shuffles. Current frame every six steps.",
+      "steps": 40,
+      "scores": {
+        "blurcozy2room": [
+          23.6751,
+          27.0742,
+          0.8765,
+          0.129,
+          0.6947,
+          0.218
+        ],
+        "blurfactory": [
+          18.1824,
+          18.4805,
+          0.5322,
+          0.4516,
+          3.6315,
+          1.3425
+        ],
+        "blurpool": [
+          20.7672,
+          24.3265,
+          0.6847,
+          0.2953,
+          2.8438,
+          0.9207
+        ],
+        "blurtanabata": [
+          15.7906,
+          17.7833,
+          0.5506,
+          0.4026,
+          4.8541,
+          1.3151
+        ],
+        "blurwine": [
+          19.864,
+          22.2882,
+          0.7562,
+          0.2825,
+          0.3033,
+          0.1777
+        ],
+        "mean": [
+          19.6558,
+          21.9905,
+          0.68,
+          0.3122,
+          2.4655,
+          0.7948
+        ]
+      },
+      "pooled_replay_fps": 12.814722758209744
+    },
+    "analytic": {
+      "description": "Same shuffled replay using analytic integration on every update.",
+      "steps": 40,
+      "scores": {
+        "blurcozy2room": [
+          23.6264,
+          27.0349,
+          0.8763,
+          0.1282,
+          0.6894,
+          0.2141
+        ],
+        "blurfactory": [
+          18.5571,
+          18.8557,
+          0.5615,
+          0.4296,
+          3.451,
+          1.291
+        ],
+        "blurpool": [
+          20.7589,
+          24.4165,
+          0.6904,
+          0.3007,
+          2.5298,
+          0.9142
+        ],
+        "blurtanabata": [
+          15.7996,
+          17.877,
+          0.5547,
+          0.3929,
+          4.8664,
+          1.3072
+        ],
+        "blurwine": [
+          19.9027,
+          22.6441,
+          0.7714,
+          0.2654,
+          0.2679,
+          0.18
+        ],
+        "mean": [
+          19.7289,
+          22.1656,
+          0.6908,
+          0.3034,
+          2.3609,
+          0.7813
+        ]
+      },
+      "pooled_replay_fps": 6.367073634652211,
+      "pose_fitted": {
+        "psnr": 23.866890811920165,
+        "ssim": 0.7543724298477172,
+        "lpips": 0.27850155979394914
+      }
+    },
+    "geo2": {
+      "description": "Shuffled replay plus temporary LK tracks to four earlier views, damped sparse BA and pose LR 0.0004.",
+      "steps": 40,
+      "scores": {
+        "blurcozy2room": [
+          24.1336,
+          27.5862,
+          0.8922,
+          0.1093,
+          0.3019,
+          0.1259
+        ],
+        "blurfactory": [
+          17.6709,
+          18.281,
+          0.5312,
+          0.4516,
+          1.4677,
+          0.6103
+        ],
+        "blurpool": [
+          20.0378,
+          25.0621,
+          0.7033,
+          0.235,
+          1.6608,
+          0.5112
+        ],
+        "blurtanabata": [
+          15.1661,
+          18.2914,
+          0.5797,
+          0.3559,
+          4.8933,
+          0.5446
+        ],
+        "blurwine": [
+          21.5019,
+          22.518,
+          0.7672,
+          0.2667,
+          0.1833,
+          0.0842
+        ],
+        "mean": [
+          19.7021,
+          22.3478,
+          0.6947,
+          0.2837,
+          1.7014,
+          0.3752
+        ]
+      },
+      "pooled_replay_fps": 11.459425234183156,
+      "pose_fitted": {
+        "psnr": 24.093279552459716,
+        "ssim": 0.7631727457046509,
+        "lpips": 0.2640420388430357
+      }
+    },
+    "kernbase": {
+      "description": "Warp reduction on 6a6a4ac, IID replay.",
+      "steps": 40,
+      "scores": {
+        "blurcozy2room": [
+          23.9385,
+          27.4088,
+          0.8845,
+          0.1183,
+          0.6627,
+          0.2015
+        ],
+        "blurfactory": [
+          18.3451,
+          18.7055,
+          0.5394,
+          0.4526,
+          3.5582,
+          1.3089
+        ],
+        "blurpool": [
+          20.5937,
+          23.8277,
+          0.6708,
+          0.3003,
+          3.8089,
+          1.059
+        ],
+        "blurtanabata": [
+          15.7201,
+          17.4452,
+          0.5302,
+          0.4186,
+          4.7344,
+          1.301
+        ],
+        "blurwine": [
+          19.755,
+          21.8027,
+          0.7374,
+          0.2966,
+          0.3084,
+          0.1725
+        ],
+        "mean": [
+          19.6705,
+          21.838,
+          0.6725,
+          0.3173,
+          2.6145,
+          0.8086
+        ]
+      },
+      "pooled_replay_fps": 14.877098691037896
+    },
+    "beta1": {
+      "description": "Warp reduction, shuffled replay and map Adam betas 0.65, 0.99.",
+      "steps": 40,
+      "scores": {
+        "blurcozy2room": [
+          23.9009,
+          27.3586,
+          0.8845,
+          0.1166,
+          0.6777,
+          0.2054
+        ],
+        "blurfactory": [
+          18.3017,
+          18.5509,
+          0.5355,
+          0.4474,
+          3.653,
+          1.3456
+        ],
+        "blurpool": [
+          21.1325,
+          23.8904,
+          0.6716,
+          0.306,
+          3.1635,
+          0.9113
+        ],
+        "blurtanabata": [
+          15.9498,
+          17.8332,
+          0.5545,
+          0.3927,
+          4.9542,
+          1.3297
+        ],
+        "blurwine": [
+          20.096,
+          22.3667,
+          0.7621,
+          0.2656,
+          0.3231,
+          0.1774
+        ],
+        "mean": [
+          19.8762,
+          22.0,
+          0.6816,
+          0.3057,
+          2.5543,
+          0.7939
+        ]
+      },
+      "pooled_replay_fps": 14.282308219579644
+    },
+    "beta3": {
+      "description": "As above with 46 updates and pose LR 0.001. Selected for the next live run.",
+      "steps": 46,
+      "scores": {
+        "blurcozy2room": [
+          24.1253,
+          27.739,
+          0.896,
+          0.0999,
+          0.5235,
+          0.2004
+        ],
+        "blurfactory": [
+          18.4475,
+          19.0233,
+          0.5528,
+          0.4176,
+          3.4944,
+          1.2831
+        ],
+        "blurpool": [
+          20.8285,
+          24.2726,
+          0.6809,
+          0.2877,
+          2.5716,
+          0.7993
+        ],
+        "blurtanabata": [
+          15.7408,
+          17.9103,
+          0.5588,
+          0.3756,
+          4.5173,
+          1.2532
+        ],
+        "blurwine": [
+          19.6525,
+          22.8244,
+          0.7775,
+          0.2536,
+          0.2726,
+          0.1917
+        ],
+        "mean": [
+          19.7589,
+          22.3539,
+          0.6932,
+          0.2869,
+          2.2759,
+          0.7456
+        ]
+      },
+      "pooled_replay_fps": 12.85440019233865,
+      "pose_fitted": {
+        "psnr": 24.179539966583253,
+        "ssim": 0.7623544752597808,
+        "lpips": 0.2623765882104635
+      }
+    },
+    "beta4": {
+      "description": "46 updates with map betas 0.75, 0.99, pose LR 0.0011, depth factor 6, radius 1.4, logit -1.",
+      "steps": 46,
+      "scores": {
+        "blurcozy2room": [
+          23.8221,
+          27.5628,
+          0.8914,
+          0.0992,
+          0.542,
+          0.2376
+        ],
+        "blurfactory": [
+          18.4146,
+          19.0804,
+          0.5564,
+          0.4135,
+          3.4298,
+          1.2622
+        ],
+        "blurpool": [
+          20.5533,
+          24.5877,
+          0.688,
+          0.2836,
+          2.3293,
+          0.7795
+        ],
+        "blurtanabata": [
+          15.6368,
+          17.9326,
+          0.5598,
+          0.3711,
+          4.3597,
+          1.2547
+        ],
+        "blurwine": [
+          18.9906,
+          22.8129,
+          0.7753,
+          0.253,
+          0.2967,
+          0.223
+        ],
+        "mean": [
+          19.4835,
+          22.3953,
+          0.6942,
+          0.2841,
+          2.1915,
+          0.7514
+        ]
+      },
+      "pooled_replay_fps": 11.747427832665691
+    }
+  },
+  "backward": {
+    "method": "One middle training view per saved scene of anchor-results.json, median of four blocks of 36 CUDA calls. Full RGB and transparency gradients, random output gradient. Old and new kernels share the identical forward state.",
+    "scenes": {
+      "blurcozy2room": {
+        "ellipse": {
+          "relative_gradient_error": 9.856713631961611e-07,
+          "before_ms": 0.42733512,
+          "after_ms": 0.20500578
+        },
+        "analytic": {
+          "relative_gradient_error": 4.449792072591663e-07,
+          "before_ms": 2.35856575,
+          "after_ms": 2.32194402
+        }
+      },
+      "blurfactory": {
+        "ellipse": {
+          "relative_gradient_error": 8.435524136984895e-07,
+          "before_ms": 0.6517618,
+          "after_ms": 0.30843733
+        },
+        "analytic": {
+          "relative_gradient_error": 2.2165863811096642e-06,
+          "before_ms": 4.51382044,
+          "after_ms": 4.47294574
+        }
+      },
+      "blurpool": {
+        "ellipse": {
+          "relative_gradient_error": 4.325862391851842e-06,
+          "before_ms": 0.45205333,
+          "after_ms": 0.21519333
+        },
+        "analytic": {
+          "relative_gradient_error": 1.9916717519663507e-06,
+          "before_ms": 1.57047462,
+          "after_ms": 1.52726756
+        }
+      },
+      "blurtanabata": {
+        "ellipse": {
+          "relative_gradient_error": 7.453143098246073e-07,
+          "before_ms": 0.49011201,
+          "after_ms": 0.23204088
+        },
+        "analytic": {
+          "relative_gradient_error": 6.296529591054423e-07,
+          "before_ms": 3.14952532,
+          "after_ms": 3.15312407
+        }
+      },
+      "blurwine": {
+        "ellipse": {
+          "relative_gradient_error": 1.0950707292067818e-06,
+          "before_ms": 0.53280711,
+          "after_ms": 0.253568
+        },
+        "analytic": {
+          "relative_gradient_error": 8.318643835991679e-07,
+          "before_ms": 3.59314473,
+          "after_ms": 3.50634702
+        }
+      }
+    }
+  }
+}
