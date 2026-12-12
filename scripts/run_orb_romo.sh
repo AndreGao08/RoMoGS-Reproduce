@@ -3,8 +3,13 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
+entry=romo_gs.pipeline
+if [[ ${1:-} == --stream ]]; then
+    entry=romo_gs.stream
+    shift
+fi
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    exec python -m romo_gs.pipeline --help
+    exec python -m "$entry" --help
 fi
 vendor=$(realpath "${ROMO_VENDOR_DIR:-$repo/third_party}")
 build="$repo/build/orb"
@@ -15,7 +20,7 @@ export PYTHONPATH="$repo:$repo/.local-deps:$vendor/fused-ssim${PYTHONPATH:+:$PYT
 build_tracker=true
 for arg in "$@"; do
     case "$arg" in
-        --captures|--captures=*) build_tracker=false; break ;;
+        --captures|--captures=*|--resume) build_tracker=false; break ;;
     esac
 done
 if [[ $build_tracker == true ]]; then
@@ -26,4 +31,4 @@ if [[ $build_tracker == true ]]; then
 fi
 python -m romo_gs.check --device cpu
 python -m romo_gs.check --device cuda
-exec python -m romo_gs.pipeline "$@"
+exec python -m "$entry" "$@"

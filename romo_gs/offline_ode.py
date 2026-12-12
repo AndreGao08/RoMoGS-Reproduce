@@ -1,6 +1,7 @@
 """Offline photometric bundle adjustment from training-only ORB landmarks."""
 from dataclasses import asdict, replace
 from hashlib import sha256
+import json
 import math
 from time import perf_counter
 
@@ -11,11 +12,11 @@ import torch.nn.functional as F
 import yaml
 
 from .cuda_renderer import project_ode, rasterize_ode
-from .frozen_map import save_model
+from .frozen_map import load_splats, save_model
 from .geometry import SH0, basis_from_quaternion, eval_sh
 from .losses import photometric
 from .mapping_io import COLOR_TRANSFER, ONLINE_DIR, save_motion, write_json
-from .ode import ODECameraCompensator, build_segments, residual_penalty
+from .ode import ODECameraCompensator, ODEConfig, build_segments, residual_penalty
 
 
 class Frame:
@@ -162,6 +163,20 @@ def render_training(splats, frame, view, ode, cfg, degree):
     return render, pixels, twists
 
 
+def refine(sequence, manifest, output, iterations):
+    """Continue a direct ORB stream. Keep the online checkpoint immutable."""
+    source = output / ONLINE_DIR
+    control = json.loads((source / "control.json").read_text())
+    if (control.get("trainer") != "stream" or control["manifest_sha256"] != sha256(manifest.read_bytes()).hexdigest()
+            or control["training_dataset_indices"] != list(sequence.train_ids)):
+        raise ValueError("Online snapshot does not match the training sequence")
+    if any(p.name != ONLINE_DIR for p in output.iterdir()):
+        raise FileExistsError(f"Refusing to overwrite an existing refinement in {output}")
+    return train(sequence, manifest, output, ODEConfig(), seed=control["seed"], iterations=iterations,
+                 sh_degree=3, base_velocity="online", pose_lr=None, pose_rot_lr=5e-4,
+                 max_gaussians=300000, densify_grad_threshold=.0002)
+
+
 def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_velocity, pose_lr,
           pose_rot_lr, max_gaussians, densify_grad_threshold, opacity_reset_interval=0):
     if iterations < 2 or sh_degree not in range(4) or max_gaussians < 1 or opacity_reset_interval < 0:
@@ -172,7 +187,9 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
         from fused_ssim import fused_ssim
     except ImportError:
         fused_ssim = None
-    output.mkdir(parents=True, exist_ok=False)
+    warm = base_velocity == "online"
+    if not warm:
+        output.mkdir(parents=True, exist_ok=False)
     start = perf_counter()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -180,21 +197,40 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
     observations = [sequence.load(i, 0, "cuda") for i in indices]
     centers = torch.stack([o.camera.center for o in observations])
     cam_extent = max(1e-4, 1.1 * float((centers - centers.mean(0)).norm(dim=-1).max()))
-    splats, extent = initialize(observations, sh_degree, max_gaussians)
+    if warm:
+        source = output / ONLINE_DIR
+        poses = json.loads((source / "tracked_info.json").read_text())["cameras"]
+        motion = json.loads((source / "camera_motion.json").read_text())
+        if ([r["uid"] for r in poses] != list(indices) or [r["dataset_index"] for r in motion] != list(indices)):
+            raise ValueError("Online poses and motion must cover the same training frames in order")
+        values = load_splats(source, "cuda")
+        if values["sh_rest"].numel() or len(values["means"]) > max_gaussians:
+            raise ValueError("Expected a degree-zero online map within the density budget")
+        means = values["means"]
+        values["sh_rest"] = means.new_zeros(len(means), (sh_degree + 1)**2 - 1, 3)
+        splats = torch.nn.ParameterDict(values)
+        extent = max(cam_extent, float((means - centers.mean(0)).norm(dim=-1).median()))
+    else:
+        splats, extent = initialize(observations, sh_degree, max_gaussians)
     initial_count = len(splats["means"])
     optimizer = scene_optimizer(splats, extent)
     pose_lr = .001 * cam_extent if pose_lr is None else pose_lr
     ode = ODECameraCompensator(len(sequence), cfg, dict(device="cuda", lr=pose_lr, rot_lr=pose_rot_lr,
                                                         anchor_first=True))
     views, frames, targets = {}, {}, {}
-    for i, obs in zip(indices, observations):
+    for slot, (i, obs) in enumerate(zip(indices, observations)):
         view = obs.camera
-        linear, angular = (view.center.new_tensor(arr[i]) for arr in (sequence.velocity, sequence.angular))
-        if base_velocity == "zero":
-            linear.zero_()
-            angular.zero_()
-        views[i] = replace(view, antialias=True, velocity=linear, angular=angular)
         frames[i] = Frame(i, view)
+        if warm:
+            # The online pose is the new base, so the ODE starts with zero
+            # correction. Keep the native input separately for diagnostics.
+            frames[i].raw = view.center.new_tensor(poses[slot]["pose"])
+            linear, angular = (view.center.new_tensor(motion[slot][k]) for k in ("velocity", "angular"))
+        elif base_velocity == "zero":
+            linear, angular = view.center.new_zeros(3), view.center.new_zeros(3)
+        else:
+            linear, angular = (view.center.new_tensor(arr[i]) for arr in (sequence.velocity, sequence.angular))
+        views[i] = replace(view, antialias=True, velocity=linear, angular=angular)
         ode.add_cam(frames[i])
         targets[i] = obs.rgb.permute(2, 0, 1)[None].contiguous() if fused_ssim else obs.rgb
     del observations
@@ -214,7 +250,10 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
     visits = dict.fromkeys(indices, 0)
     grad_sum = torch.zeros_like(splats["opacities"])
     denom = torch.zeros_like(grad_sum)
-    online_seconds = None
+    online_seconds = json.loads((source / "summary.json").read_text())["online_seconds"] if warm else None
+    if warm:
+        control.update(trainer="refine", snapshot_iteration=0, initialization=ONLINE_DIR)
+    adc_end = middle if warm else 15000
     camera_pause_until = 0
     for step in range(1, iterations + 1):
         if not stack:
@@ -231,7 +270,7 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                 group["lr"] = lr * decay
         degree = min(sh_degree, step // 1000)
         render, pixels, twists = render_training(splats, frames[i], views[i], ode, cfg, degree)
-        if step <= 15000:
+        if step <= adc_end:
             pixels.retain_grad()
         if fused_ssim:
             image = render.rgb.permute(2, 0, 1)[None].contiguous()
@@ -252,7 +291,7 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
             if i in ode.optimizers:
                 ode.optimizers[i].zero_grad(set_to_none=True)
         with torch.no_grad():
-            if step <= 15000:
+            if step <= adc_end:
                 grad = ndc_position_gradient(pixels.grad, views[i].width, views[i].height)
                 grad_sum += grad * render.visible
                 denom += render.visible
@@ -266,7 +305,7 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
             if step % 500 == 0 or step in (middle, iterations):
                 print(f"Step {step}/{iterations} frame {i} splats {len(splats['means'])} "
                       f"loss {float(loss):.6f}", flush=True)
-            if step in (middle, iterations):
+            if step == iterations or (step == middle and not warm):
                 torch.cuda.synchronize()
                 elapsed = perf_counter() - start
                 if step == middle:
@@ -275,8 +314,9 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                 dest.mkdir(exist_ok=True)
                 save_model(dest, splats)
                 write_json(dest / "tracked_info.json", {"cameras": [
-                    dict(uid=j, pose=frames[j].get_pose().tolist(), raw_pose=frames[j].raw.tolist())
-                    for j in indices]})
+                    dict(uid=j, pose=frames[j].get_pose().tolist(),
+                         raw_pose=poses[k]["raw_pose"] if warm else frames[j].raw.tolist())
+                    for k, j in enumerate(indices)]})
                 save_motion(dest, lambda j, _: (views[j].velocity, views[j].angular, views[j].exposure),
                             indices, ode)
                 write_json(dest / "control.json", dict(control, completed_iterations=step, active_sh_degree=degree))
@@ -284,7 +324,7 @@ def train(sequence, manifest, output, cfg, *, seed, iterations, sh_degree, base_
                                                                   "Offline": control}))
                 summary = dict(source=sequence.source, seed=seed, training_dataset_indices=list(indices),
                                train_frames=len(indices), visits=visits, completed_iterations=step,
-                               online_seconds=online_seconds, mapping_seconds=elapsed,
+                               online_seconds=online_seconds, mapping_seconds=elapsed + (online_seconds if warm else 0),
                                initial_gaussians=initial_count, gaussians=len(splats["means"]), adc=events)
                 write_json(dest / "summary.json", summary)
             # Optional opacity reset; disabled by default because sudden transparency

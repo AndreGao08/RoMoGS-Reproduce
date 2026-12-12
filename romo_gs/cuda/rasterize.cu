@@ -151,12 +151,12 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
     float t = state[pixel * 4 + 3];
     float sr = 0, sg = 0, sb = 0, suffix_t = 1;
     const int start = offsets[index];
-    const int count = offsets[index + 1] - start;
-    for (int j = count - 1; j >= 0; --j) {
+    int warp_end = end;
+    #pragma unroll
+    for (int offset = 16; offset; offset >>= 1)
+        warp_end = max(warp_end, __shfl_xor_sync(0xffffffff, warp_end, offset));
+    for (int j = warp_end; j >= 0; --j) {
         const bool active = j <= end;
-        // Whole inactive warps can skip the original footprint and reductions.
-        if (!__any_sync(0xffffffff, active))
-            continue;
         const int id = ids[start + j];
         const float* s = splats + channels * id;
         float derivatives[channels] = {};
@@ -202,15 +202,16 @@ __global__ void backward_kernel(const float* splats, const int* ids, const int* 
                 }
             }
         }
+        if (!__any_sync(0xffffffff, contributes))
+            continue;
         #pragma unroll
         for (int k = 0; k < channels; ++k)
-            add_warp(output + channels * id + k, derivatives[k]);
+            if (analytic || (k != 5 && k != 6))
+                add_warp(output + channels * id + k, derivatives[k]);
         if (score != nullptr)
             add_warp(score + id, derivatives[7] * derivatives[7]);
-        if (observed != nullptr) {
-            if (__any_sync(0xffffffff, contributes) && (threadIdx.x & 31) == 0)
-                atomicExch(observed + id, 1);
-        }
+        if (observed != nullptr && (threadIdx.x & 31) == 0)
+            atomicExch(observed + id, 1);
     }
 }
 template <bool analytic>

@@ -12,7 +12,7 @@ from .mapping_io import ONLINE_DIR, load_native_sequence, write_json
 from .metrics import Metrics, average
 from .protocol import SCENES, TEST_IDS
 from .pose_accuracy import aligned_rmse, fit_training, llff_truth
-from .test_pose_eval import SCHEDULE, evaluate_stage
+from .test_pose_eval import SCHEDULE, evaluate_stage, score_transfer
 
 STAGES = ("online", "refined")
 MODES = ("native_orb", "test_pose_opt")
@@ -33,36 +33,26 @@ def evaluate_scene(work, truth, metrics, device):
     slots = doc["physical_dataset_indices"]
     initial = np.stack([seq.records[i]["c2w"] for i in seq.train_ids])
     initial_fit = fit_training(initial, truth[train])
-    control = read(run / "control.json")
-    summary = read(run / "summary.json")
+    direct = doc["tracker"].get("pose_source") == "orb_poses.tsv"
+    stages = ("online",) if direct and not (run / "summary.json").exists() else STAGES
+    final = run / ONLINE_DIR if len(stages) == 1 else run
+    control = read(final / "control.json")
+    summary = read(final / "summary.json")
     tracker = {k: doc["tracker"][k] for k in ("track_all_frames", "forward_capture", "schedule",
                                                "native_keyframe_fallback_ids", "missing_train_ids", "missing_test_ids")}
-    if control.get("trainer") == "offline":
-        keys = ("trainer", "pose_lr", "pose_rot_lr", "final_pose_lr_factor", "iterations", "snapshot_iteration",
-                "sh_degree", "base_velocity_source", "pose_update", "refine_motion", "anchor_index",
-                "densify_grad_threshold", "max_gaussians", "extent")
-    else:
-        keys = ("pose_lr", "pose_rot_lr", "pose_opt_steps", "steps", "post_refinement_steps", "post_refine_pose",
-                "full_lm", "hessian_prune_ratio")
+    # Both checkpoints already record their training controls. Keep one source
+    # of truth when trainers add settings or change their schedules.
+    controls = {k: v for k, v in control.items() if k not in (
+        "manifest", "training_dataset_indices", "test_dataset_indices")}
+    controls.setdefault("exposure_model", "linear")
     result = dict(train_ids=train, test_ids=doc["physical_test_ids"], tracker=tracker, seed=control["seed"],
-                  training_controls={k: control[k] for k in keys},
+                  training_controls=controls,
                   initial_training_pose_rmse=aligned_rmse(initial, truth, train, initial_fit), stages={})
-    result["training_controls"].update(exposure_model=control.get("exposure_model", "linear"))
-    result["training_controls"].update({k: v for k, v in control.items() if k.startswith("ode_")})
-    if control.get("trainer") == "offline":
-        for key in ("camera_extent", "opacity_reset_interval", "opacity_reset_value", "post_reset_camera_pause"):
-            if key in control:
-                result["training_controls"][key] = control[key]
-    else:
-        for key in ("global_window_size", "active_window_size", "coarse_active_window_size"):
-            if key in control:
-                result["training_controls"][key] = control[key]
-    if control.get("pose_update") == "ode_compensator" and control.get("trainer") != "offline":
-        result["training_controls"].update({k: control[k] for k in (
-            "pose_update", "pose_refine_init_steps", "refine_motion", "post_refine_ode_dynamics",
-            "base_velocity_source", "depthcov_pose", "anchor_index",
-        )})
-    for stage in STAGES:
+    if direct:
+        result["online_timing"] = read(run / ONLINE_DIR / "summary.json")
+        result["online_controls"] = read(run / ONLINE_DIR / "control.json")
+        tracker["pose_source"] = doc["tracker"]["pose_source"]
+    for stage in stages:
         snapshot = run / ONLINE_DIR if stage == "online" else run
         poses = {slots[c["uid"]]: np.linalg.inv(c["pose"]) for c in read(snapshot / "tracked_info.json")["cameras"]}
         if sorted(poses) != train:
@@ -70,6 +60,8 @@ def evaluate_scene(work, truth, metrics, device):
         optimized = np.stack([poses[i] for i in train])
         fit = fit_training(optimized, truth[train])
         scored = evaluate_stage(snapshot, seq, metrics, device)
+        if direct and all(seq.train_ids[0] < i < seq.train_ids[-1] for i in seq.test_ids):
+            scored["pose_transfer"] = score_transfer(snapshot, seq, metrics, device)
         scored["training_pose_rmse"] = aligned_rmse(optimized, truth, train, fit)
         scored["mapping_seconds"] = summary["online_seconds" if stage == "online" else "mapping_seconds"]
         for mode in MODES:
@@ -84,9 +76,14 @@ def evaluate_scene(work, truth, metrics, device):
 
 def aggregate(scenes):
     totals = {}
-    for stage in STAGES:
+    stages = tuple(next(iter(scenes.values()))["stages"])
+    if not all(tuple(scene["stages"]) == stages for scene in scenes.values()):
+        raise ValueError("Select scenes with matching snapshot stages for an aggregate report")
+    for stage in stages:
         rows = [scene["stages"][stage] for scene in scenes.values()]
         totals[stage] = average([{k: r[k] for k in ("gaussians", "mapping_seconds")} for r in rows])
+        if all("pose_transfer" in row for row in rows):
+            totals[stage]["pose_transfer"] = dict(mean=average([r["pose_transfer"]["mean"] for r in rows]))
         for mode in MODES:
             totals[stage][mode] = dict(mean=average([r[mode]["mean"] for r in rows]),
                                        evaluation_seconds=float(np.mean([r[mode]["evaluation_seconds"] for r in rows])))
@@ -95,11 +92,14 @@ def aggregate(scenes):
 
 def markdown(data, results_filename="results.json"):
     scenes = data["scenes"]
+    stages = tuple(data["equal_weight_scene_means"])
     labels = {}
     for name, scene in scenes.items():
         controls = scene.get("training_controls", {})
         labels[name] = (tuple(f"offline {controls[key]:,}" for key in ("snapshot_iteration", "iterations"))
-                        if controls.get("trainer") == "offline" else STAGES)
+                        if controls.get("trainer") == "offline" else stages)
+        if controls.get("trainer") == "refine":
+            labels[name] = ("online", f"offline {controls['iterations']:,}")
     # Reports can also be assembled from checkpoints with different training budgets.
     schedules = set(labels.values())
     common = next(iter(schedules)) if len(schedules) == 1 else ("first snapshot", "final snapshot")
@@ -111,11 +111,15 @@ def markdown(data, results_filename="results.json"):
     timing_note = "Mapping time is cumulative through each snapshot. Evaluation time covers all scored views in a scene."
     if offline_only:
         timing_note += " Offline stages give the number of shuffled single-frame training updates."
+    direct = all("online_timing" in scene for scene in scenes.values())
+    geometry = ("The mapper used native per-frame ORB poses and points without trajectory completion. "
+                "Tracking saw all inputs. Only blurred training images supplied mapping losses." if direct else
+                "The mapper triangulated landmarks from covered training views and normalized their median depth "
+                "in the first training camera to 2.")
     lines = [title, "",
              f"Seed {data['seed']}. The forward tracker visited frames 0–33 in each scene. "
              f"The evaluation covers {covered} of {len(TEST_IDS) * len(scenes)} held-out sharp views. "
-             "The mapper triangulated landmarks from covered training views and normalized their median depth "
-             "in the first training camera to 2.", "", "## Frozen-map image quality", "",
+             + geometry, "", "## Frozen-map image quality", "",
              "Native scores use the exported ORB camera. Fitted scores use the same sharp image to fit and score "
              "each camera independently, holding the map fixed. Adam minimizes 0.8 L1 + 0.2 (1 − SSIM) "
              "at reduction factors 12, 4, 2 and 1. The fit retains the checkpoint with the lowest "
@@ -125,7 +129,7 @@ def markdown(data, results_filename="results.json"):
              "| Stage | Scene | Gaussians | Map s | Native PSNR | SSIM | LPIPS | Eval s | "
              "Fitted PSNR | SSIM | LPIPS | Eval s |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    for idx, stage in enumerate(STAGES):
+    for idx, stage in enumerate(stages):
         rows = [(name, scene["stages"][stage]) for name, scene in scenes.items()]
         for name, row in [*rows, ("**Mean**", data["equal_weight_scene_means"][stage])]:
             cells = [labels.get(name, common)[idx], name, f"{row['gaussians']:,.0f}", f"{row['mapping_seconds']:.1f}"]
@@ -133,12 +137,46 @@ def markdown(data, results_filename="results.json"):
                 cells.extend(f"{row[mode]['mean'][k]:.3f}" for k in METRICS)
                 cells.append(f"{row[mode]['evaluation_seconds']:.2f}")
             lines.append("| " + " | ".join(cells) + " |")
-    for name, scene in scenes.items():
-        controls = scene.get("training_controls", {})
-        if controls.get("exposure_model") == "ode":
-            lines.extend(["", f"{name} used Neural ODE exposure integration with "
-                          f"{controls['ode_quad_points']}-point quadrature and up to "
-                          f"{controls['ode_max_segments']} segments per Gaussian."])
+    if direct:
+        lines.extend(["", "Online mapping matched the mass and covariance of a swept Gaussian. "
+                      "Offline refinement, when present, continued the same map with photometric bundle "
+                      "adjustment and Neural ODE exposure integration."])
+        if "pose_transfer" in data["equal_weight_scene_means"]["online"]:
+            lines.extend(["", "## Post-run pose transfer", "",
+                          "Apply the two bracketing training pose corrections to the native test camera. "
+                          "Interpolate the corrected centers linearly and orientations by SLERP. "
+                          "This diagnostic needs a later training frame. It uses no test-image pose fitting.",
+                          "", "| Stage | Scene | PSNR | SSIM | LPIPS |", "|---|---|---:|---:|---:|"])
+            for idx, stage in enumerate(stages):
+                rows = [(name, scene["stages"][stage]) for name, scene in scenes.items()]
+                for name, row in [*rows, ("**Mean**", data["equal_weight_scene_means"][stage])]:
+                    values = [f"{row['pose_transfer']['mean'][k]:.3f}" for k in METRICS]
+                    lines.append("| " + " | ".join([labels.get(name, common)[idx], name, *values]) + " |")
+    else:
+        for name, scene in scenes.items():
+            controls = scene.get("training_controls", {})
+            if controls.get("exposure_model") == "ode":
+                lines.extend(["", f"{name} used Neural ODE exposure integration with "
+                              f"{controls['ode_quad_points']}-point quadrature and up to "
+                              f"{controls['ode_max_segments']} segments per Gaussian."])
+    if direct:
+        lines.extend(["", "## Online throughput", "",
+                      "Live time runs from the first input request through the last synchronized update. "
+                      "Replay excludes tracking. Startup, serialization of the final map, BA and scoring are excluded. "
+                      "P95 measures inter-completion intervals over all visits.", "",
+                      "| Scene | Source | Inputs | Mapped | Input FPS | Mapped FPS | P95 ms |",
+                      "|---|---|---:|---:|---:|---:|---:|"])
+        timings = [scene["online_timing"] for scene in scenes.values()]
+        for name, scene in scenes.items():
+            t = scene["online_timing"]
+            lines.append(f"| {name} | {t['source']} | {len(t['frame_ms'])} | {t['train_frames']} | "
+                         f"{t['input_fps']:.2f} | {t['mapped_fps']:.2f} | {t['p95_ms']:.1f} |")
+        if len({t["source"] for t in timings}) == 1:
+            seconds = sum(t["online_seconds"] for t in timings)
+            count = sum(t["train_frames"] for t in timings)
+            visits = [ms for t in timings for ms in t["frame_ms"]]
+            lines.append(f"| **Pooled** | {timings[0]['source']} | {len(visits)} | {count} | "
+                         f"{len(visits)/seconds:.2f} | {count/seconds:.2f} | {np.percentile(visits, 95):.1f} |")
     paper = data["paper_table_1"]
     lines.extend(["", f"RoMo-GS reports five-scene means of {paper['psnr']:.3f} dB PSNR, "
                   f"{paper['ssim']:.3f} SSIM, {paper['lpips']:.3f} LPIPS and {paper['gaussians']:,} Gaussians. "
@@ -146,11 +184,12 @@ def markdown(data, results_filename="results.json"):
                   "Each trajectory receives its own robust Sim(3) alignment on covered training cameras. "
                   "Center RMSE is a percentage of the bounding-box diagonal of all official training centers. "
                   "Rotation RMSE is in degrees.", "",
-                  f"| Scene | Train / test | Initial center % | {common[0].capitalize()} center % | "
-                  f"{common[1].capitalize()} center % | Initial ° | {common[0].capitalize()} ° | "
-                  f"{common[1].capitalize()} ° |", "|---|---:|---:|---:|---:|---:|---:|---:|"])
+                  "| Scene | Train / test | " + " | ".join(
+                      f"{label.capitalize()} {metric}" for metric in ("center %", "°")
+                      for label in ("initial", *common)) + " |",
+                  "|---|" + "---:|" * (1 + 2*(len(stages)+1))])
     for name, scene in scenes.items():
-        stats = [scene["initial_training_pose_rmse"], *(scene["stages"][s]["training_pose_rmse"] for s in STAGES)]
+        stats = [scene["initial_training_pose_rmse"], *(scene["stages"][s]["training_pose_rmse"] for s in stages)]
         cells = [name, f"{len(scene['train_ids'])} / {len(scene['test_ids'])}"]
         cells.extend(f"{r[k]:.4f}" for k in ("center_span_percent", "rotation_rmse_deg") for r in stats)
         lines.append("| " + " | ".join(cells) + " |")

@@ -1,8 +1,42 @@
 # Native ORB-SLAM3 + RoMo-GS
 
-ORB-SLAM3 tracks Deblur-NeRF Synthetic frames 0–33 in a single forward pass. Both trainers use the saved native camera trajectory and landmarks triangulated from covered training views. Mapping fits the blurred RGB observations with a 20 ms exposure. Held-out sharp images enter only during frozen-map evaluation.
+A moving camera spreads each projected Gaussian over its exposure path. The online mapper replaces that sweep with one mass-preserving ellipse. Offline photometric bundle adjustment continues the saved map, camera midpoints and shutter velocities using nonlinear exposure integration. Both maps render sharp views at zero exposure.
 
-## Training modes
+[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/direct-orb-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/offline_ode.py)
+
+## Quick start
+
+Use the [reference environment](#reproduce-the-historical-baselines) or [build dependencies](scripts/orb/README.md#building-dependencies). Put `--stream` first. Choose a fresh directory. Add `--scene blurwine` for a single scene.
+
+```bash
+# Live tracking, 40 updates per mapped frame, only the online snapshot.
+scripts/run_orb_romo.sh --stream --output outputs/my-live-run
+
+# Continue the same map. The online snapshot is immutable.
+scripts/run_orb_romo.sh --stream --resume --output outputs/my-live-run --refine-steps 5000
+
+# Or collect, refine and score both snapshots in one command.
+scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 5000
+```
+
+The stream uses the **current TrackMonocular return** in ORB coordinates. It skips uninitialized visits and stops on loss of the active map. Tracking sees every input, including the test frames. The mapper receives only covered blurred training views. The final EuRoC trajectory and a full-sequence triangulation are unnecessary. Native scores use the original test cameras. Fitted scores use each test image both for pose optimization and scoring, with the map frozen.
+
+Use `--no-eval` to avoid test fitting during collection. Use `--captures outputs/my-live-run` with a new output directory to replay the saved frame packets. Replay timing excludes tracking. If interrupted, use `--resume --scene NAME` for each unfinished scene and regenerate the full report with `python -m romo_gs.report --experiment outputs/my-live-run` in the configured environment. The two snapshots live in `SCENE/map/online-before-global/` and `SCENE/map/` respectively. The report labels the latter as offline and preserves the JSON key `refined`.
+
+## Direct ORB results
+
+The five live runs on an RTX 4090 D and an i9-14900KF processed 170 visits in 12.71 seconds including tracking, input preparation and synchronized updates. This gives **13.38 input FPS** and **11.17 mapped training FPS** across 142 covered training frames. The pooled P95 interval was 103.8 ms. Tanabata averaged 9.93 mapped FPS. Setup, final export, BA and scoring are excluded. These measurements cover short 600 × 400 sequences with a fixed capacity of 64,000 Gaussians.
+
+| Five-scene mean PSNR (dB) | Original ORB test pose | Transferred correction | Fitted to test image | Cumulative seconds / scene |
+|---|---:|---:|---:|---:|
+| Online | 18.468 | 20.768 | 22.189 | 2.54 |
+| Offline, 5,000 BA steps | 18.205 | 22.120 | 24.848 | 76.47 |
+
+The post-run transfer diagnostic interpolates the neighboring training-camera corrections without fitting to test RGB. It requires the next training camera. Offline refinement improves LPIPS under all three evaluations, but PSNR at unchanged native test poses drops by 0.263 dB. These results fall short of the BAD-Gaussians reference below.
+
+The historical tables below use a different protocol. They start from a trajectory exported after the entire sequence, re-triangulate training observations and cover 24 test views. Live mapping covers 20 views and uses the immediate raw poses. A reset during the first Tanabata acquisition invalidated its coordinate system. The paired report uses the next uninterrupted run. See the paired evaluation for individual timings, test coverage and image quality.
+
+## Historical training modes
 
 | Trainer | Exposure model | Initialization and appearance | Optimization and snapshots |
 |---|---|---|---|
@@ -14,7 +48,7 @@ Both ODE modes pin the first training midpoint. A shared vector field and per-fr
 
 Offline training starts from zero base shutter velocity. Adaptive density control uses the larger of the camera bounding radius and the median training-landmark distance from the camera centroid for scale thresholds and the position learning rate. The midpoint translation learning rate uses the camera radius. Periodic opacity resets are disabled by default. [Offline trainer](romo_gs/offline_ode.py) · [Online MODP trainer](romo_gs/online_mapping.py) · [DepthCov insertion](romo_gs/keyframe_insertion.py) · [ORB capture preparation](romo_gs/orb_frontend.py)
 
-## Deblur-NeRF Synthetic validation
+## Historical Deblur-NeRF Synthetic validation
 
 **Table 1. Equal-weight five-scene means.** Repository rows use seed 7 and the same saved ORB captures. Fitted scores use each covered sharp image to optimize and score its test camera with the map frozen. The evaluation covers 24 of 25 official views because Factory frame 0 lacks a native test pose. Map time is cumulative per scene and excludes test-camera fitting. Repository runs used an RTX 4090 D. Published rows use the RoMo-GS authors’ protocol and RTX A6000. [RoMo-GS Table 1](https://arxiv.org/html/2610.24605v1#S4.T1)
 
@@ -45,7 +79,7 @@ The offline 30k fitted PSNR exceeds the published BAD-Gaussians reference by 0.1
 | Tanabata | 18.509 | 26.498 | 0.894 | 0.060 | 300,000 | 1,804.2 | 4.5168 → 3.0842 | 0.9215 → 0.4942 |
 | Wine | 21.083 | 27.715 | 0.912 | 0.059 | 300,000 | 1,817.0 | 0.3763 → 0.1149 | 0.0928 → 0.0305 |
 
-## Quick start
+## Reproduce the historical baselines
 
 Use the reference environment below or follow the [dependency build instructions](scripts/orb/README.md#building-dependencies). Run each command from the repository root and choose a new output directory.
 

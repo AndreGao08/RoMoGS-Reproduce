@@ -13,11 +13,12 @@ int main(int argc, char** argv) {
     if (argc < 6) {
         std::cerr << "Usage: romo_orb vocabulary.txt camera.yaml frames.tsv poses.tsv landmarks.tsv "
                      "[--min-wall-interval-ms number] [--diagnostics prefix] "
-                     "[--report-loop-events]\n";
+                     "[--report-loop-events] [--stream]\n";
         return 2;
     }
     double min_wall_interval_ms = 0.;
     bool report_loop_events = false;
+    bool stream = false;
     std::string diagnostics;
     for (int i = 6; i < argc; ++i) {
         const std::string option = argv[i];
@@ -32,6 +33,8 @@ int main(int argc, char** argv) {
                 std::cerr << "--min-wall-interval-ms requires a finite nonnegative duration\n";
                 return 2;
             }
+        } else if (option == "--stream") {
+            stream = true;
         } else if (option == "--report-loop-events") {
             report_loop_events = true;
         } else if (option == "--diagnostics" && i + 1 < argc && diagnostics.empty()) {
@@ -82,7 +85,21 @@ int main(int argc, char** argv) {
     bool mapped = false;
     std::string line;
     auto next = std::chrono::steady_clock::now();
+    // The mapper acknowledges a packet when it starts processing it. At most
+    // one subsequent TrackMonocular call can then overlap that update.
+    auto publish = [&](int count) {
+        if (!stream) return;
+        poses.flush();
+        landmarks.flush();
+        if (!poses || !landmarks)
+            throw std::runtime_error("Could not publish ORB snapshot");
+        std::cout << "\nROMO_PACKET " << count << std::endl;
+    };
+    if (stream)
+        std::cout << "\nROMO_READY" << std::endl;
     while (std::getline(frames, line)) {
+        if (stream && std::cin.get() != '1')
+            break;
         const auto first = line.find('\t');
         const auto second = line.find('\t', first + 1);
         if (first == std::string::npos || second == std::string::npos)
@@ -113,7 +130,7 @@ int main(int argc, char** argv) {
             ORB_SLAM3::ScopedFrameMapSnapshot capture(snapshot);
             return slam.TrackMonocular(image, time, {}, path);
         }();
-        const auto world_from_camera = (snapshot.available ? snapshot.world_to_camera : returned_pose).inverse();
+        const auto world_from_camera = (stream || !snapshot.available ? returned_pose : snapshot.world_to_camera).inverse();
         const int state = slam.GetTrackingState();
 #ifdef ROMO_FRAME_MAP_GENERATIONS
         generations << index << '\t' << time << '\t' << state << '\t' << snapshot.map_id << '\t'
@@ -123,6 +140,7 @@ int main(int argc, char** argv) {
             map_events << index << '\t' << time << '\n';
         if (state != 2) {
             poses << index << '\t' << time << '\t' << state << "\t-1\n";
+            publish(0);
             continue;
         }
 
@@ -148,6 +166,7 @@ int main(int argc, char** argv) {
         poses << index << '\t' << time << '\t' << state << '\t' << map << '\t'
               << position.x() << '\t' << position.y() << '\t' << position.z() << '\t'
               << q.x() << '\t' << q.y() << '\t' << q.z() << '\t' << q.w() << '\n';
+        publish(snapshot.points.size());
     }
     if (report_loop_events)
         std::this_thread::sleep_for(std::chrono::seconds(2));

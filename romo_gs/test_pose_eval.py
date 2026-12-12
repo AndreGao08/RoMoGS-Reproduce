@@ -9,6 +9,8 @@ from time import perf_counter
 import torch
 import torch.nn.functional as F
 import yaml
+import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
 
 from .frozen_map import load_model, render_model
 from .geometry import so3_exp
@@ -105,6 +107,42 @@ def optimize_pose(model, native, target, schedule=SCHEDULE):
             if factor == 2:
                 current = best
     return best
+
+
+def transfer_pose(sequence, train_w2c, slot):
+    """Post-run diagnostic using only the two adjacent training corrections."""
+    before = max((i for i in sequence.train_ids if i < slot), default=None)
+    after = min((i for i in sequence.train_ids if i > slot), default=None)
+    if before is None or after is None:
+        raise ValueError("Pose transfer requires two bracketing training cameras")
+    times = sequence.timestamps
+    fraction = (times[slot] - times[before]) / (times[after] - times[before])
+    native = sequence.records[slot]["c2w"]
+    corrected = [np.linalg.inv(train_w2c[i]) @ np.linalg.inv(sequence.records[i]["c2w"]) @ native
+                 for i in (before, after)]
+    rotations = Rotation.from_matrix([p[:3, :3] for p in corrected])
+    c2w = np.eye(4)
+    c2w[:3, :3] = Slerp([0, 1], rotations)(fraction).as_matrix()
+    c2w[:3, 3] = (1-fraction)*corrected[0][:3, 3] + fraction*corrected[1][:3, 3]
+    return c2w
+
+
+@torch.no_grad()
+def score_transfer(run, sequence, metrics, device):
+    """Evaluate after mapping without fitting to held-out RGB or using ground-truth poses."""
+    cameras = json.loads((run / "tracked_info.json").read_text())["cameras"]
+    train_w2c = {c["uid"]: c["pose"] for c in cameras}
+    model = load_model(run, device)
+    rows = []
+    for slot in sequence.test_ids:
+        pose = transfer_pose(sequence, train_w2c, slot)
+        obs = sequence.load(slot, 0, device)
+        view = replace(obs.camera, rotation=obs.rgb.new_tensor(pose[:3, :3]),
+                       center=obs.rgb.new_tensor(pose[:3, 3]), antialias=True)
+        scores = metrics.measure(render_model(model, view, COLOR_TRANSFER), obs.reference)
+        rows.append(dict(dataset_index=sequence.records[slot]["physical_dataset_index"],
+                         c2w=pose.tolist(), **scores))
+    return dict(per_view=rows, mean=average([{k: r[k] for k in ("psnr", "ssim", "lpips")} for r in rows]))
 
 
 def evaluate_stage(run, sequence, metrics, device):

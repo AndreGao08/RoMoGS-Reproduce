@@ -2,6 +2,8 @@
 
 The tracker reads `images_1/000.png` through `033.png` once, in order, with 30 Hz timestamps. All 34 images enter tracking. Only covered blurred training frames supply landmark pixels and colors to the mapper.
 
+For the direct path use `scripts/run_orb_romo.sh --stream --output outputs/live`. The native process publishes a packet after flushing each pose and its current map points. A request from the mapper lets the tracker start the next input. This bounds overlap to one subsequent tracking call. The camera-to-world transform in `orb_poses.tsv` is the inverse of the returned world-to-camera transform. `--captures` replays that file and `orb_landmarks.tsv`. The historical `run` and `prepare` commands below use a different, final-trajectory protocol.
+
 From the repository root, build the tracker against the patched ORB-SLAM3 checkout, Pangolin, Eigen and OpenCV 4.4 or later. The pipeline wrapper performs this build automatically. [Pipeline quick start](../../README.md#quick-start)
 
 ```bash
