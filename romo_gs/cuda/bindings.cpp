@@ -40,7 +40,12 @@ std::vector<Tensor> ode_project_forward(Tensor, Tensor, Tensor, Tensor, Tensor, 
 std::vector<Tensor> ode_project_backward(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor,
                                          Optional, Optional, Optional, Optional, int, int, bool, Optional);
 
+using Tensors = std::vector<Tensor>;
+void online_adam(const Tensors&, const Tensors&, const Tensors&, const Tensors&,
+                 const std::vector<double>&, int64_t, double, double, double);
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+    module.def("online_adam", &online_adam);
     using pybind11::arg;
     module.def("ode_project_forward", &ode_project_forward);
     module.def("ode_project_backward", &ode_project_backward, arg("means"), arg("quats"), arg("scales"),

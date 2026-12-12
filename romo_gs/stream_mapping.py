@@ -17,13 +17,46 @@ from .protocol import FRAME_COUNT, TRAIN_IDS
 INITIAL_POINTS = 14000
 POINTS_PER_FRAME = 2400
 DEPTH_RATIO = 8.
+POSE_LR = .001
+SWEEP_LR = .0022
+
+
+@torch.no_grad()
+def update_bases(bases, relatives, obs):
+    """Use direct poses on arrival, then propagate ORB's local BA in camera coordinates."""
+    for index, pose in obs.keyframes.items():
+        bases[index].copy_(pose)
+        relatives.pop(index, None)  # A promoted keyframe now has its own native pose.
+
+    # For each revised parent k, reconstruct T_i = T_k (T_k^-1 T_i)_arrival.
+    # Use the saved offset each time so repeated updates cannot accumulate drift.
+    changed = [i for i, (k, _) in relatives.items() if k in obs.keyframes]
+    if changed:
+        parents = torch.stack([obs.keyframes[relatives[i][0]] for i in changed])
+        offsets = torch.stack([relatives[i][1] for i in changed])
+        poses = parents[:, :, :3] @ offsets
+        poses[:, :, 3] += parents[:, :, 3]
+        bases[changed] = poses
+
+    view = obs.camera
+    base = bases[obs.index]
+    base[:, :3].copy_(view.rotation)
+    base[:, 3].copy_(view.center)
+    if obs.keyframes:
+        k = max(obs.keyframes)
+        parent = obs.keyframes[k]
+        local = base.clone()
+        local[:, 3] -= parent[:, 3]
+        relatives[obs.index] = k, parent[:, :3].T @ local
+    return replace(view, rotation=base[:, :3], center=base[:, 3])
 
 
 def world_centers(rays, bases, owners):
     """Unproject a normalized image coordinate and log depth in its source camera."""
-    local = F.pad(rays[:, :2], (0, 1), value=1.) * (rays[:, 2:] * DEPTH_RATIO).exp()
+    z = (rays[:, 2:] * DEPTH_RATIO).exp()
+    local = torch.cat((rays[:, :2], torch.ones_like(z)), dim=-1) * z
     pose = bases[owners]
-    return torch.bmm(pose[:, :, :3], local.unsqueeze(-1)).squeeze(-1) + pose[:, :, 3]
+    return (pose[:, :, :3] * local[:, None]).sum(-1) + pose[:, :, 3]
 
 
 def shutter_ellipse(cov, opacity, sweep):
@@ -135,12 +168,34 @@ def seed_points(obs, prediction, count):
     return dict(rays=rays, quats=q, scales=scale, opacities=a, rgb=color)
 
 
+class OnlineAdam:
+    """One update per tensor. An inactive camera keeps its own moments and clock."""
+
+    def __init__(self, params, rates, *, betas=(.9, .999), eps=1e-8):
+        self.params = list(params)
+        self.rates = list(rates)
+        self.betas, self.eps = betas, eps
+        self.first = [torch.zeros_like(p) for p in self.params]
+        self.second = [torch.zeros_like(p) for p in self.params]
+        self.steps = 0
+
+    @torch.no_grad()
+    def step(self):
+        gradients = [p.grad.contiguous() for p in self.params]
+        extension().online_adam(self.params, gradients, self.first, self.second, self.rates,
+                                self.steps + 1, *self.betas, self.eps)
+        self.steps += 1
+        for p in self.params:
+            torch.autograd.graph.increment_version(p)
+            p.grad = None
+
+
 def warmup():
     """Load the CUDA extension and optimizer before accepting the first packet."""
     from fused_ssim import fused_ssim
     extension()
     img = torch.zeros((1, 3, 32, 32), device="cuda", requires_grad=True)
-    opt = torch.optim.Adam([img])
+    opt = OnlineAdam([img], [.001])
     fused_ssim(img, img.detach()).backward()
     opt.step()
     torch.cuda.synchronize()
@@ -156,6 +211,7 @@ class OnlineMap:
         self.ticks = torch.arange(-2, 3, device="cuda")[:, None] * .25
         self.frames = {}
         self.original = {}
+        self.relatives = {}
         self.count = 0
         capacity = INITIAL_POINTS + POINTS_PER_FRAME * (len(TRAIN_IDS) - 1)
         # Keep these tensors at stable addresses. Local BA updates their values
@@ -171,23 +227,15 @@ class OnlineMap:
             self.splats["quats"][:, 0] = 1
         self.render = projection_graph(self.splats, *size, self.ticks, self.pivot, self.bases, self.owners)
         rates = dict(rays=.00016, quats=.01, scales=.025, opacities=.12, rgb=.018)
-        self.optimizer = torch.optim.Adam([dict(name=k, params=[p], lr=rates[k])
-                                           for k, p in self.splats.items()], betas=(.65, .99), eps=1e-15, foreach=False)
+        self.optimizer = OnlineAdam(self.splats.values(), (rates[k] for k in self.splats),
+                                    betas=(.65, .99), eps=1e-15)
 
     def update(self, obs):
         from fused_ssim import fused_ssim
         if obs.index in self.frames or len(self.frames) >= len(TRAIN_IDS) or obs.reference is not None:
             raise ValueError("Expected a new blurred training observation")
-        view = obs.camera
-        self.original[obs.index] = view
-        # Each training camera is a view into bases. One native BA update moves
-        # both the replay camera and all centers born in it, preserving their rays.
-        for index, pose in obs.keyframes.items():
-            self.bases[index].copy_(pose)
-        base = self.bases[obs.index]
-        base[:, :3].copy_(view.rotation)
-        base[:, 3].copy_(view.center)
-        view = replace(view, rotation=base[:, :3], center=base[:, 3])
+        self.original[obs.index] = obs.camera
+        view = update_bases(self.bases, self.relatives, obs)
         if not self.frames:
             self.pivot.copy_(((obs.landmarks[:, :3] - view.center) @ view.rotation[:, 2]).median())
         pose = view.center.new_zeros(6, requires_grad=True)
@@ -196,8 +244,7 @@ class OnlineMap:
         if not self.frames:
             motion[3] = .001
         camera = pose, motion.requires_grad_()
-        camera_opt = torch.optim.Adam([dict(params=[pose], lr=.001 if self.frames else 0.),
-                                       dict(params=[motion], lr=.0015)], foreach=False)
+        camera_opt = OnlineAdam(camera, [POSE_LR if self.frames else 0., SWEEP_LR])
         with torch.no_grad():
             predicted = self.render(view, camera) if self.frames else None
         new = seed_points(obs, predicted, POINTS_PER_FRAME if self.frames else INITIAL_POINTS)
@@ -219,9 +266,24 @@ class OnlineMap:
             pred = self.render(v, params).permute(2, 0, 1)[None].contiguous()
             loss = .8 * (pred - ref).abs().mean() + .2 * (1 - fused_ssim(pred, ref))
             loss.backward()
-            for optimizer in (self.optimizer, opt):
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
+            self.optimizer.step()
+            opt.step()
+
+    @torch.no_grad()
+    def sharp(self, view, *, transfer=False):
+        """Render a new ORB camera, optionally retaining its motion from the last training view."""
+        if not self.frames:
+            raise ValueError("A sharp prediction needs an initialized map")
+        if transfer:
+            # T_new = T_last_optimized @ inv(T_last_raw) @ T_new_raw.
+            i = next(reversed(self.frames))
+            base, _, (pose, _), _ = self.frames[i]
+            rotation, center = midpoint(base.rotation, base.center, pose, self.pivot)
+            last = self.original[i]
+            shift = rotation @ last.rotation.T
+            view = replace(view, rotation=shift @ view.rotation, center=center + shift @ (view.center - last.center))
+        zero = view.center.new_zeros(6)
+        return self.render(view, (zero, zero)).clamp(0, 1)
 
     @torch.no_grad()
     def save(self, output, manifest, timing):
@@ -245,7 +307,8 @@ class OnlineMap:
         write_json(dest / "control.json", dict(
             trainer="stream", exposure_model="shutter_moments", seed=self.seed, steps=self.steps,
             center_parameters="source_ray_log_depth", depth_ratio=DEPTH_RATIO,
-            replay="shuffled", map_betas=self.optimizer.defaults["betas"],
+            relative_to="latest_visible_training_keyframe", pose_lr=POSE_LR, sweep_lr=SWEEP_LR,
+            replay="shuffled", map_betas=self.optimizer.betas,
             initial_points=INITIAL_POINTS, points_per_frame=POINTS_PER_FRAME,
             anchor_index=next(iter(self.frames)), training_dataset_indices=list(self.frames),
             manifest_sha256=sha256(manifest.read_bytes()).hexdigest()))

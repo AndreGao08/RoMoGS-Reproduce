@@ -14,7 +14,7 @@ def extension():
     src = Path(__file__).resolve().with_name("cuda")
     return load(
         name="romo_gs_exposure_cuda",
-        sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu",
+        sources=[str(src / source) for source in ("bindings.cpp", "rasterize.cu", "swept_tiles.cu", "online_adam.cu",
                                                   "ode_tiles.cu", "ode_rasterize.cu", "ode_segments.cu", "ode_project.cu")],
         extra_cflags=["-O2"],
         extra_cuda_cflags=["-O3"],

@@ -4,14 +4,27 @@ A moving camera sweeps each projected Gaussian across the image. **Online mappin
 
 ![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
 
-[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/stream-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/relative-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
 
 ## Quick start
 
-Use the [reference environment](#reproduce-the-historical-baselines) or [build dependencies](scripts/orb/README.md#building-dependencies). Put `--stream` first. Choose a fresh directory. Add `--scene blurwine` for a single scene.
+Use the [dependency build instructions](scripts/orb/README.md#building-dependencies) or the local environment below. Put `--stream` first. Choose a fresh directory. Add `--scene blurwine` for a single scene.
+
+<details>
+<summary>Local benchmark environment</summary>
 
 ```bash
-# Live tracking, 46 updates per mapped frame, only the online snapshot.
+export PATH="/home/gao/anaconda3/envs/exploration/bin:$PATH"
+export CUDA_HOME=/usr/local/cuda-12.1
+export TORCH_CUDA_ARCH_LIST=8.9
+export ROMO_VENDOR_DIR=/home/gao/Documents/Codex/2026-11-20/new-chat/work/romo-sources
+export PYTHONPATH="$PWD:$PWD/.local-deps:$ROMO_VENDOR_DIR/fused-ssim${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+</details>
+
+```bash
+# Live tracking, 52 updates per mapped frame, only the online snapshot.
 scripts/run_orb_romo.sh --stream --output outputs/my-live-run
 
 # Continue the same map. The online snapshot is immutable.
@@ -24,26 +37,35 @@ scripts/run_orb_romo.sh --stream --output outputs/my-paired-run --refine-steps 1
 python -m scripts.validate_shutter outputs/my-paired-run
 ```
 
-Each frame starts at the **current TrackMonocular return** in ORB coordinates. The stream retains that original pose. If local BA revises an earlier training keyframe, its replay camera and all Gaussian centers initialized from that view follow the new pose. The centers use source-camera rays and log depth until export. The tracker skips uninitialized visits and the mapper stops on loss of its active map. The existing [ORB-SLAM3 patches](scripts/orb/README.md) provide frame snapshots and calibrated two-view initialization, the latter disabled for Cozy2Room.
+Each frame starts at the **current TrackMonocular return** in ORB coordinates. The stream retains that original pose. If local BA revises an earlier training keyframe, its replay camera and all Gaussian centers initialized from that view follow the new pose. Other training frames follow the latest available training keyframe through a fixed relative transform until they receive a keyframe pose of their own. The centers use source-camera rays and log depth until export. The tracker skips uninitialized visits and the mapper stops on loss of its active map. The existing [ORB-SLAM3 patches](scripts/orb/README.md) provide frame snapshots and calibrated two-view initialization, the latter disabled for Cozy2Room.
 
 Tracking sees every input, including the test frames. Only covered blurred training images enter the photometric loss. The stream never reads a final EuRoC trajectory or uses full-sequence triangulation. Native scores use the original test cameras. Fitted scores use the same test image for camera optimization and scoring, with the map frozen.
 
-Use `--no-eval` to avoid test fitting during collection. Use `--captures outputs/my-live-run` with a new output directory to replay the saved frame packets. Replay timing excludes tracking. If interrupted, use `--resume --scene NAME` for each unfinished scene and regenerate the full report with `python -m romo_gs.report --experiment outputs/my-live-run` in the configured environment. The two snapshots live in `SCENE/map/online-before-global/` and `SCENE/map/` respectively. The report labels the latter as offline and preserves the JSON key `refined`.
+Use `--no-eval` to skip both at-arrival predictions and post-run scores. A later report can score the frozen map. Recreating the arrival predictions requires replaying the stream. Use `--captures outputs/my-live-run` with a new output directory to replay the saved frame packets. Replay timing excludes tracking. If interrupted, use `--resume --scene NAME` for each unfinished scene and regenerate the full report with `python -m romo_gs.report --experiment outputs/my-live-run` in the configured environment. The two snapshots live in `SCENE/map/online-before-global/` and `SCENE/map/` respectively. The report labels the latter as offline and preserves the JSON key `refined`.
 
 ## Direct ORB results
 
-[Latest paired run](docs/validation/stream-results.md) · [Replay and kernel measurements](docs/validation/online-budget.json) · [Earlier 40-step run](docs/validation/anchor-results.md) · [First direct baseline](docs/validation/direct-orb-results.md)
+[Latest paired run](docs/validation/relative-results.md) · [Fixed-packet comparisons](docs/validation/stream-optimization.json) · [Earlier 46-step run](docs/validation/stream-results.md) · [40-step run](docs/validation/anchor-results.md) · [First direct baseline](docs/validation/direct-orb-results.md)
 
-The 46-update run on an RTX 4090 D and i9-14900KF covered 170 tracking visits in 13.081 s. It processed **13.00 inputs/s** and **10.86 mapped frames/s** across 142 training frames. All five scenes exceeded 10 mapped FPS (10.42–11.31). The pooled P95 interval was 119.6 ms. Timing includes tracking, loading and GPU-synchronized mapping. It excludes 2.68–2.84 s of per-scene setup, export, offline BA and scoring. The implementation targets short 600 × 400 sequences with up to 81,200 online Gaussians.
+The live 52-step run on an RTX 4090 D and i9-14900KF took 12.815 s for 170 inputs and 142 mapped frames at 600 × 400. Throughput was **13.27 input FPS and 11.08 mapped FPS**. Every scene exceeded 10 mapped FPS (10.74–11.51). The pooled P95 completion interval was 111.9 ms. Timing includes tracking, loading, GPU-synchronized mapping and rendering at test-frame arrival. It excludes 2.67–2.84 s of per-scene setup, final export, BA and scoring.
+
+**At frame arrival** the map rendered 19.510 dB PSNR, 0.592 SSIM and 0.334 LPIPS at the direct ORB pose. These predictions used only previous training frames. Tracking saw the current image. Ground-truth pixels were read for scoring after mapping. In two fixed-packet replays, propagating the previous training camera's correction to a new view improved mean PSNR by 0.88 dB in each run. This optional inference path uses `mapper.sharp(view, transfer=True)`. The live benchmark keeps the original pose.
+
+The following scores evaluate **end-of-stage maps**, which also saw later training views.
 
 | Five-scene PSNR in dB | Original ORB | Transferred correction | Fitted to test RGB | Cumulative s / scene |
 |---|---:|---:|---:|---:|
-| Online | 19.863 | 22.388 | 23.944 | 2.62 |
-| Offline, 10,000 BA steps | 20.139 | 24.544 | 27.432 | 128.25 |
+| Online | 20.518 | 22.552 | 24.257 | 2.56 |
+| Offline, 10,000 BA steps | 21.008 | 23.470 | 27.071 | 130.25 |
 
-All five scenes lack a direct pose for frame 0. The report averages frames 8, 16, 24 and 32 for each scene, then averages scenes. Pose transfer interpolates corrections from two training cameras, including one later frame. Fitting the camera to the same image used for scoring measures map quality after alignment. The system still trails the published BAD-Gaussians reference online. Camera protocols and test coverage differ. Historical results below use trajectories exported after the complete sequence and 24 test views.
+Frame 0 lacks a direct pose in every scene. The report averages frames 8, 16, 24 and 32 within each scene and weights scenes equally. Transfer interpolates two training camera corrections, including one from a later frame. Fitting and scoring on the same test RGB measures map quality after alignment. Online results still trail the published BAD-Gaussians reference. Camera protocols and test coverage differ. Historical runs below used full-sequence trajectories and 24 test views.
 
-For the frozen online map, modeling the shutter raises training-view PSNR against blurred RGB from 25.507 to 29.168 dB. On the frozen offline map the analytic integral scores 37.453 dB, compared with 35.012 dB for the ellipse. These [training-view diagnostics](docs/validation/stream-shutter.json) measure how well each model explains the observations. The table above evaluates held-out sharp views of the maps saved at the end of each stage.
+The offline fitted average fell by 0.36 dB from the previous live run. Tanabata fell from 22.758 to 20.470 dB. Repeating that scene with the previous ORB packets and the new mapper yielded 22.992 dB after BA. This separate [fixed-input test](docs/validation/stream-optimization.json) is excluded from the live average.
+
+For the frozen online map, modeling the shutter raises training-view PSNR against blurred RGB from 25.010 to 29.042 dB. On the frozen offline map, the integral scores 36.532 dB, compared with 34.268 dB for the ellipse. These [training-view diagnostics](docs/validation/relative-shutter.json) measure how well each observation model explains its training inputs.
+
+<details>
+<summary>Historical MODP and ODE baselines, results and reproduction commands</summary>
 
 ## Historical training modes
 
@@ -90,13 +112,9 @@ The offline 30k fitted PSNR exceeds the published BAD-Gaussians reference by 0.1
 
 ## Reproduce the historical baselines
 
-Use the reference environment below or follow the [dependency build instructions](scripts/orb/README.md#building-dependencies). Run each command from the repository root and choose a new output directory.
+Use the environment in [Quick start](#quick-start). Run each command from the repository root and choose a new output directory.
 
 ```bash
-export PATH="/home/gao/anaconda3/envs/exploration/bin:$PATH"
-export CUDA_HOME=/usr/local/cuda-12.1
-export TORCH_CUDA_ARCH_LIST=8.9
-export ROMO_VENDOR_DIR=/home/gao/Documents/Codex/2026-11-20/new-chat/work/romo-sources
 captures=runs/orb34-forward-audit-20261207/matched-a
 ```
 
@@ -118,3 +136,5 @@ scripts/run_orb_romo.sh --data data/deblurnerf --seed 7 --captures "$captures" \
 For the linear baseline, use `--trainer online --exposure-model linear` or omit both flags. Add `--scene blurwine` to select a single scene. Omit `--captures` to build the tracker and record fresh reusable captures. The wrapper runs the CPU and CUDA checks before mapping. Use `scripts/run_orb_romo.sh --help` to see the controls for each trainer.
 
 Each run writes `summary.md` and `results.json`. The JSON stage keys are `online` and `refined` for both trainers. They identify the intermediate and final checkpoints, respectively. For ODE runs, each snapshot includes its settings in `control.json` and the five residual body twists, base shutter velocity, and frame codes in `camera_motion.json`. [Frozen-map scoring](romo_gs/test_pose_eval.py) · [Report generation](romo_gs/report.py)
+
+</details>

@@ -9,15 +9,17 @@ import numpy as np
 import torch
 
 from .mapping_io import load_native_sequence
+from .metrics import Metrics, average
 from .orb_frontend import read_inputs
 from .orb_stream import DirectSequence, live, replay
 from .protocol import SCENES
+from .sequence import rgb_image
 from .stream_mapping import OnlineMap, warmup
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def online(scene, work, capture, seed, steps):
+def online(scene, work, capture, seed, steps, metrics=None):
     setup_start = perf_counter()
     vendor = Path(os.environ.get("ROMO_VENDOR_DIR", ROOT / "third_party"))
     images, k, h, w = read_inputs(scene.resolve(), ROOT / "configs/deblurnerf-intrinsics.json")
@@ -27,14 +29,18 @@ def online(scene, work, capture, seed, steps):
     source = (nullcontext(replay(raw, images)) if capture else
               live(raw, images, k, (h, w), ROOT / "build/orb/romo_orb",
                    vendor / "ORB_SLAM3/Vocabulary/ORBvoc.txt", SCENES[scene.name][1]))
+    predictions = {}
     with source as packets:
         torch.cuda.synchronize()
         start = last = perf_counter()
         durations = []
-        for packet in packets:
+        for i, packet in enumerate(packets):
             obs = seq.append(*packet, "cuda")
             if obs is not None:
                 mapper.update(obs)
+            elif metrics is not None and seq.test_camera is not None and mapper.frames:
+                # Freeze this prediction before accepting any later packet.
+                predictions[i] = mapper.sharp(seq.test_camera)
             torch.cuda.synchronize()
             now = perf_counter()
             durations.append((now - last)*1000)
@@ -44,6 +50,11 @@ def online(scene, work, capture, seed, steps):
     timing = dict(setup_seconds=start-setup_start, source="replay" if capture else "live", online_seconds=elapsed, frame_ms=durations,
                   p95_ms=float(np.percentile(durations, 95)), input_fps=len(durations)/elapsed,
                   mapped_fps=len(mapper.frames)/elapsed)
+    if predictions:
+        # Read held-out pixels only after the last update, outside the timed loop.
+        scores = {i: metrics.measure(pred, pred.new_tensor(rgb_image(images[i])) / 255)
+                  for i, pred in predictions.items()}
+        timing["at_arrival"] = dict(per_view=scores, mean=average(list(scores.values())))
     mapper.save(work / "map", manifest, timing)
     print(f"{scene.name} {timing['source']}: {timing['input_fps']:.2f} input FPS, "
           f"{timing['mapped_fps']:.2f} mapped FPS, p95 {timing['p95_ms']:.1f} ms", flush=True)
@@ -55,7 +66,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scene", choices=SCENES, action="append")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--steps", type=int, default=46, help="Single-view updates per mapped frame")
+    parser.add_argument("--steps", type=int, default=52, help="Single-view updates per mapped frame")
     parser.add_argument("--refine-steps", type=int, default=0, help="Offline BA iterations after online mapping")
     sources = parser.add_mutually_exclusive_group()
     sources.add_argument("--captures", type=Path, help="Replay saved per-visit ORB snapshots")
@@ -75,11 +86,12 @@ def main():
     if not args.resume:
         root.mkdir(parents=True, exist_ok=False)
         warmup()
+        metrics = None if args.no_eval else Metrics("cuda")
         for name in scenes:
             capture = args.captures / name if args.captures else None
             if capture and (capture / "capture").is_dir():
                 capture = capture / "capture"
-            online(args.data / name, root / name, capture, args.seed, args.steps)
+            online(args.data / name, root / name, capture, args.seed, args.steps, metrics)
     if args.refine_steps:
         from .refine import refine
         for name in scenes:

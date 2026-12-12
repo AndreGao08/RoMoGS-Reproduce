@@ -99,9 +99,11 @@ class DirectSequence:
         self.raw, self.folder = raw, folder
         self.records, self.schedule = [], []
         self.map_id = self.previous = None
+        self.test_camera = None
         folder.mkdir(parents=True)
 
     def append(self, pose_line, point_lines, update_lines, device):
+        self.test_camera = None
         fields = np.fromstring(pose_line, sep=" ")
         i = len(self.schedule)
         if (len(fields) not in (4, 11) or i >= FRAME_COUNT or fields[0] != i
@@ -132,8 +134,16 @@ class DirectSequence:
         slot = len(self.records)
         row = dict(timestamp=i / FPS, rgb=str(self.images[i]), dataset_index=slot,
                    physical_dataset_index=i, c2w=c2w.tolist())
+
+        def tensor(a):
+            return torch.as_tensor(a, device=device, dtype=torch.float32)
+
         if i in TEST_IDS:
             self.records.append(dict(row, split="test", reference=row["rgb"], exposure=0.))
+            # The tracker supplied a pose. The mapper has no access to test RGB.
+            zero = torch.zeros(3, device=device)
+            self.test_camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]),
+                                      zero, zero, 0., *self.size, True)
             return None
         rows = np.fromstring(point_lines, sep=" ").reshape(-1, 7)
         if not np.isfinite(rows).all() or not ((rows[:, 0] == i) & (rows[:, 1] == fields[3])).all():
@@ -159,9 +169,6 @@ class DirectSequence:
             velocity = c2w[:3, :3].T @ (c2w[:3, 3] - old[:3, 3]) / dt
             angular = Rotation.from_matrix(old[:3, :3].T @ c2w[:3, :3]).as_rotvec() / dt
         self.previous = i, c2w
-
-        def tensor(a):
-            return torch.as_tensor(a, device=device, dtype=torch.float32)
 
         camera = Camera(tensor(self.k), tensor(c2w[:3, :3]), tensor(c2w[:3, 3]), tensor(velocity),
                         tensor(angular), EXPOSURE_SECONDS, h, w, True)

@@ -85,6 +85,9 @@ def aggregate(scenes):
         totals[stage] = average([{k: r[k] for k in ("gaussians", "mapping_seconds")} for r in rows])
         if all("pose_transfer" in row for row in rows):
             totals[stage]["pose_transfer"] = dict(mean=average([r["pose_transfer"]["mean"] for r in rows]))
+        if stage == "online" and all("at_arrival" in s.get("online_timing", {}) for s in scenes.values()):
+            totals[stage]["at_arrival"] = dict(mean=average(
+                [s["online_timing"]["at_arrival"]["mean"] for s in scenes.values()]))
         for mode in MODES:
             totals[stage][mode] = dict(mean=average([r[mode]["mean"] for r in rows]),
                                        evaluation_seconds=float(np.mean([r[mode]["evaluation_seconds"] for r in rows])))
@@ -144,6 +147,10 @@ def markdown(data, results_filename="results.json"):
             lines.append("Each camera started at its direct TrackMonocular pose. When ORB revised a past "
                          "training keyframe, its replay camera and the centers seeded in it moved together. "
                          "The original camera records and the native test poses stayed unchanged.")
+            if all(s.get("online_controls", {}).get("relative_to") == "latest_visible_training_keyframe"
+                   for s in scenes.values()):
+                lines.append("Other training cameras kept their arrival transform relative to the most recent "
+                             "available training keyframe until ORB published their own keyframe poses.")
         if "refined" in stages:
             models = {scene["training_controls"]["exposure_model"] for scene in scenes.values()}
             lines.append("Offline photometric bundle adjustment continued the saved map, midpoints and motion.")
@@ -172,6 +179,17 @@ def markdown(data, results_filename="results.json"):
                               f"{controls['ode_quad_points']}-point quadrature and up to "
                               f"{controls['ode_max_segments']} segments per Gaussian."])
     if direct:
+        if "at_arrival" in data["equal_weight_scene_means"]["online"]:
+            lines.extend(["", "## Predictions at frame arrival", "",
+                          "Render at the current TrackMonocular pose with zero exposure before consuming the "
+                          "next packet. Only previous training views have updated the map. Timing includes rendering. "
+                          "Scoring reads the sharp images after mapping. The tracker saw those images at arrival.",
+                          "", "| Scene | Views | PSNR | SSIM | LPIPS |", "|---|---:|---:|---:|---:|"])
+            predictions = [(name, s["online_timing"]["at_arrival"]) for name, s in scenes.items()]
+            for name, row in [*predictions, ("**Mean**", data["equal_weight_scene_means"]["online"]["at_arrival"])]:
+                count = len(row["per_view"]) if "per_view" in row else sum(len(p["per_view"]) for _, p in predictions)
+                values = [f"{row['mean'][k]:.3f}" for k in METRICS]
+                lines.append("| " + " | ".join([name, str(count), *values]) + " |")
         lines.extend(["", "## Online throughput", "",
                       "Live time runs from the first input request through the last synchronized update. "
                       "Replay excludes tracking. Startup, serialization of the final map, BA and scoring are excluded. "

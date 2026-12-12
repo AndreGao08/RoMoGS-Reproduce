@@ -54,14 +54,14 @@ def test_native_keyframe_correction_preserves_local_rays_and_depth():
     assert torch.autograd.gradcheck(lambda values: world_centers(values, bases, owners), (rays,))
 
 
-def sample_capture(root):
+def sample_capture(root, tracked=(1, 2, 3, 8)):
     raw = root / "capture"
     raw.mkdir()
     images = [root / f"{i:03d}.png" for i in range(FRAME_COUNT)]
     poses, points = [], []
     for i, path in enumerate(images):
         poses.append(f"{i} {i/30} ")
-        if i not in (1, 2, 3, 8):
+        if i not in tracked:
             poses[-1] += "1 -1\n" if i == 0 else "3 -1\n"
             continue
         x = .4 + .01*i
@@ -84,8 +84,13 @@ def test_native_snapshots_omit_tracking_failures_and_ignore_future(tmp_path):
     np.testing.assert_allclose(first.camera.center.numpy(), [.41, .2, 0])
     np.testing.assert_allclose(first.landmarks[0, :3], [.41, .2, 1])
     assert not first.camera.velocity.count_nonzero()
-    for packet in iterator:
+    for index, packet in enumerate(iterator, start=2):
         stream.append(*packet, "cpu")
+        if index == 8:
+            np.testing.assert_allclose(stream.test_camera.center, [.48, .2, 0])
+            assert stream.test_camera.exposure == 0.
+        else:
+            assert stream.test_camera is None
     path = stream.finish()
     seq = load_native_sequence(path)
     assert seq.train_ids == (0, 1, 2) and seq.test_ids == (3,)
@@ -101,6 +106,32 @@ def test_native_revisions_are_causal_and_do_not_overwrite_raw_inputs(tmp_path):
     assert [list(obs.keyframes) for obs in seen] == [[], [], [0]]
     np.testing.assert_allclose(seen[2].keyframes[0][:, 3], [.5, .2, 0.])
     np.testing.assert_allclose(load_native_sequence(stream.finish()).centers[0], [.41, .2, 0.])
+
+
+def test_nonkeyframe_follows_latest_training_keyframe_until_promotion(tmp_path):
+    from dataclasses import replace
+    from romo_gs.stream_mapping import update_bases
+
+    stream = sample_capture(tmp_path)
+    obs = [o for packet in replay(stream.raw, stream.images) if (o := stream.append(*packet, "cpu"))]
+    bases, relatives = torch.zeros(7, 3, 4), {}
+    update_bases(bases, relatives, obs[0])
+    update_bases(bases, relatives, obs[1])
+    first, second = bases[:2].clone()
+    follower = update_bases(bases, relatives, replace(obs[2], keyframes={1: second, 0: first}))
+    torch.testing.assert_close(follower.center, obs[2].camera.center, atol=0, rtol=0)
+    assert relatives[2][0] == 1
+
+    rotated = torch.tensor([[0., -1., 0., 3.], [1., 0., 0., -2.], [0., 0., 1., .5]])
+    for index in (3, 4):
+        update_bases(bases, relatives, replace(obs[2], index=index, keyframes={1: rotated}))
+        torch.testing.assert_close(follower.center, torch.tensor([3., -1.99, .5]))
+        torch.testing.assert_close(follower.rotation, rotated[:, :3])
+    update_bases(bases, relatives, replace(obs[2], index=5, keyframes={1: rotated, 2: first}))
+    update_bases(bases, relatives, replace(obs[2], index=6, keyframes={1: second}))
+    assert 2 not in relatives
+    torch.testing.assert_close(bases[2], first)
+    torch.testing.assert_close(obs[2].camera.center, torch.tensor([.43, .2, 0.]))
 
 
 @pytest.mark.parametrize("row", ["2 3 2", "2 3 3", "2 9 1", "2 3 -1", "2 3 .5"])
@@ -140,6 +171,74 @@ def test_report_does_not_fabricate_second_stage():
                            paper_table_1=PAPER, paper_source=PAPER_URL, seed=7))
     assert "| online | **Mean** |" in report and "refined" not in report
     assert "| a | replay | 2 | 2 | 8.00 | 8.00 | 147.5 |" in report
+    assert "Predictions at frame arrival" not in report
+    timing["at_arrival"] = dict(per_view={8: scores["mean"]}, mean=scores["mean"])
+    report = markdown(dict(scenes=scenes, equal_weight_scene_means=aggregate(scenes),
+                           paper_table_1=PAPER, paper_source=PAPER_URL, seed=7))
+    assert "| **Mean** | 1 | 21.000 | 0.700 | 0.300 |" in report
+
+
+def test_sharp_prediction_can_transfer_only_the_last_training_correction(tmp_path):
+    from dataclasses import replace
+
+    seq = sample_capture(tmp_path)
+    packets = replay(seq.raw, seq.images)
+    observations = [seq.append(*next(packets), "cpu") for _ in range(9)]
+    current, last = seq.test_camera, observations[3].camera
+    # Exercise camera geometry independently of CUDA. Return the projected center.
+    model = OnlineMap.__new__(OnlineMap)
+    model.frames = {}
+    with pytest.raises(ValueError, match="initialized"):
+        model.sharp(current)
+    r = torch.tensor([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])
+    base = replace(last, rotation=r, center=torch.tensor([.1, .5, .2]))
+    model.pivot = 1.
+    model.frames[2] = (base, None, (torch.tensor([.1, 0., 0., 0., 0., 0.]), None), None)
+    model.original = {2: last}
+    model.render = lambda view, params: view.center
+    torch.testing.assert_close(model.sharp(current, transfer=True), torch.tensor([.1, .65, .2]))
+    torch.testing.assert_close(model.sharp(current), torch.tensor([.48, .2, 0.]))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA mapper required")
+def test_held_out_prediction_precedes_later_updates_and_scoring(tmp_path, monkeypatch):
+    from romo_gs import stream
+
+    pytest.importorskip("fused_ssim")
+    seq = sample_capture(tmp_path, tracked=(1, 2, 3, 8, 9))
+    monkeypatch.setattr(stream, "read_inputs", lambda *_: (seq.images, seq.k, *seq.size))
+    events = []
+    update = OnlineMap.update
+
+    def train(model, obs):
+        events.append(obs.index)
+        update(model, obs)
+        if obs.index == 2:
+            def render(view, params, original=model.render):
+                if view.exposure == 0.:
+                    assert all(not p.count_nonzero() for p in params)
+                    torch.testing.assert_close(view.center, view.center.new_tensor([.48, .2, 0.]))
+                    events.append("predict")
+                return original(view, params)
+            model.render = render
+
+    def read_test(path):
+        assert path == seq.images[8]
+        events.append("score")
+        return np.full((32, 32, 3), 108, np.uint8)
+
+    class Scorer:
+        def measure(self, pred, ref):
+            assert pred.shape == ref.shape == (32, 32, 3) and torch.isfinite(pred).all()
+            return {"loss": float((pred - ref).abs().mean())}
+
+    monkeypatch.setattr(OnlineMap, "update", train)
+    monkeypatch.setattr(stream, "rgb_image", read_test)
+    work = tmp_path / "experiment"
+    stream.online(tmp_path, work, seq.raw, 7, 2, Scorer())
+    assert events == [0, 1, 2, "predict", 4, "score"]
+    scores = json.loads((work / "map" / ONLINE_DIR / "summary.json").read_text())["at_arrival"]
+    assert scores["per_view"] == {"8": scores["mean"]}
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA mapper required")
@@ -304,3 +403,49 @@ def test_warp_gradients_against_dense_compositing(analytic, tile):
     reference, = torch.autograd.grad(expected, values, gradient)
     computed, = torch.autograd.grad(actual, values, gradient)
     torch.testing.assert_close(computed, reference, atol=1e-5, rtol=1e-4)
+
+
+def test_source_ray_values_and_gradients():
+    rng = torch.Generator().manual_seed(573)
+    rays = (torch.randn(41, 3, dtype=torch.float64, generator=rng) * .1).requires_grad_()
+    bases = torch.randn(5, 3, 4, dtype=rays.dtype, generator=rng)
+    indices = torch.randint(5, (41,), generator=rng)
+    local = torch.nn.functional.pad(rays[:, :2], (0, 1), value=1.) * torch.exp(DEPTH_RATIO * rays[:, 2:])
+    expected = torch.bmm(bases[indices, :, :3], local.unsqueeze(2)).squeeze(2) + bases[indices, :, 3]
+    actual = world_centers(rays, bases, indices)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(torch.autograd.grad(actual.square().sum(), rays),
+                               torch.autograd.grad(expected.square().sum(), rays))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA optimizer required")
+@pytest.mark.parametrize("betas,eps,rates", [
+    ((.65, .99), 1e-15, [.00016, .01, .025, .12, .018]),
+    ((.9, .999), 1e-8, [0., .0015]),
+    ((.9, .999), 1e-8, [.001, .0015]),
+])
+def test_online_adam_matches_torch(betas, eps, rates):
+    from romo_gs.stream_mapping import OnlineAdam
+
+    rng = torch.Generator(device="cuda").manual_seed(413)
+    sizes = [(259, 3), (259, 4), (259, 3), (259,), (259, 3)] if len(rates) == 5 else [(6,), (6,)]
+    xs = [torch.randn(size, generator=rng, device="cuda", requires_grad=True) for size in sizes]
+    refs = [x.detach().clone().requires_grad_() for x in xs]
+    online = OnlineAdam(xs, rates, betas=betas, eps=eps)
+    reference = torch.optim.Adam([dict(params=[x], lr=lr) for x, lr in zip(refs, rates)],
+                                 betas=betas, eps=eps, foreach=False)
+    for step in range(64):
+        for x, ref in zip(xs, refs):
+            g = torch.randn(x.shape, generator=rng, device="cuda") * (1e-6 if step < 20 else .1)
+            # Newly inserted rows have zero gradients for all earlier steps.
+            if step < 32:
+                g[::2].zero_()
+            x.grad = ref.grad = g
+        online.step()
+        reference.step()
+    assert online.steps == 64
+    for i, (x, ref) in enumerate(zip(xs, refs)):
+        assert x.grad is None
+        torch.testing.assert_close(x, ref, atol=3e-6, rtol=2e-6)
+        torch.testing.assert_close(online.first[i], reference.state[ref]["exp_avg"], atol=1e-7, rtol=2e-6)
+        torch.testing.assert_close(online.second[i], reference.state[ref]["exp_avg_sq"], atol=1e-8, rtol=2e-6)
