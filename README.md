@@ -4,7 +4,7 @@ A moving camera sweeps each projected Gaussian across the image. **Online mappin
 
 ![Sharp, integrated and moment-matched Gaussian profiles at three sweep lengths](docs/validation/shutter-profiles.svg)
 
-[中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/relative-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
+[中文流程图解与渲染示例](docs/pipeline.zh.md) · [中文方法推导与取舍](docs/stream-method.zh.md) · [Paired evaluation](docs/validation/relative-results.md) · [Live tracker](romo_gs/orb_stream.py) · [Online updates](romo_gs/stream_mapping.py) · [Offline BA](romo_gs/refine.py)
 
 ## Quick start
 
@@ -58,7 +58,7 @@ The following scores evaluate **end-of-stage maps**, which also saw later traini
 | Online | 20.518 | 22.552 | 24.257 | 2.56 |
 | Offline, 10,000 BA steps | 21.008 | 23.470 | 27.071 | 130.25 |
 
-Frame 0 lacks a direct pose in every scene. The report averages frames 8, 16, 24 and 32 within each scene and weights scenes equally. Transfer interpolates two training camera corrections, including one from a later frame. Fitting and scoring on the same test RGB measures map quality after alignment. Online results still trail the published BAD-Gaussians reference. Camera protocols and test coverage differ. Historical runs below used full-sequence trajectories and 24 test views.
+Frame 0 lacks a direct pose in every scene. The report averages frames 8, 16, 24 and 32 within each scene and weights scenes equally. Transfer interpolates two training camera corrections, including one from a later frame. Fitting and scoring on the same test RGB measures map quality after alignment. We use the [published RoMo-GS and BAD-Gaussians results](https://arxiv.org/html/2610.24605v1#S4.T1) as online and offline references, respectively. Camera protocols and test coverage differ. Historical runs below used full-sequence trajectories and 24 test views.
 
 The offline fitted average fell by 0.36 dB from the previous live run. Tanabata fell from 22.758 to 20.470 dB. Repeating that scene with the previous ORB packets and the new mapper yielded 22.992 dB after BA. This separate [fixed-input test](docs/validation/stream-optimization.json) is excluded from the live average.
 

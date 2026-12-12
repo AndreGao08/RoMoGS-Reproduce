@@ -1,0 +1,644 @@
+{
+  "purpose": "Development comparisons only. None of these variants is used by --stream.",
+  "reference": "relative-results.json",
+  "reference_sha256": "a94eeb5fff7f2fbfe5e66bb79ef7e73d66598ba6e89e892620ba0e83495f189d",
+  "seed": 7,
+  "online_updates": 52,
+  "input_check": "Each replay matched the reference manifest and all landmark files byte-for-byte. Physical test frames 8,16,24,32. Means weight scenes equally.",
+  "manifest_sha256": {
+    "blurcozy2room": "2d1026e19386c161eb4649b9eed55f61a85f10133018094ed32840d5c6464a06",
+    "blurfactory": "3f961f924037b9040c3471d9483f0bda1419b20f7c383368905b8fbcd55f621d",
+    "blurpool": "c256dcf92aad8b78b717f9e20d17a8fe3aa163bbeea05ecafd60b78cf2f27d52",
+    "blurtanabata": "081c1022e50df806096180adf5518c20f61e77c65437c8dff7e72ef7c7224f42",
+    "blurwine": "962231926734a90ee3ac0a8c58736edc6cbc3abab40996f1043c337fcc3d0ddb"
+  },
+  "evaluation": "Native uses the frozen original ORB camera. Pose transfer uses the two bracketing training corrections. Fitting uses the same held-out RGB for optimizing the camera and scoring. Only at_arrival scores use the prefix map.",
+  "sparse_online": {
+    "changes": "Combined prototype. Up to 800 RootSIFT descriptors per training view, mutual ratio 0.76, robust sparse BA on arrived views (8 iterations, first camera fixed), additional depth samples, photometric pose LR 0.00055 and log scale decay 0.00105 per update.",
+    "replay_same_packets": {
+      "mean": {
+        "at_arrival": {
+          "psnr": 19.453475522994996,
+          "ssim": 0.5809962049126625,
+          "lpips": 0.3157603211700916
+        },
+        "native_orb": {
+          "psnr": 19.26070852279663,
+          "ssim": 0.5524304755032062,
+          "lpips": 0.2760242648422718
+        },
+        "pose_transfer": {
+          "psnr": 22.27531337738037,
+          "ssim": 0.6898483812808991,
+          "lpips": 0.23189733289182185
+        },
+        "test_pose_opt": {
+          "psnr": 24.854433917999266,
+          "ssim": 0.7826561868190766,
+          "lpips": 0.20706887915730476
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "at_arrival": {
+            "psnr": 25.352415561676025,
+            "ssim": 0.8263418674468994,
+            "lpips": 0.1298430822789669
+          },
+          "native_orb": {
+            "psnr": 25.10814380645752,
+            "ssim": 0.8041971623897552,
+            "lpips": 0.09012653306126595
+          },
+          "pose_transfer": {
+            "psnr": 27.070427417755127,
+            "ssim": 0.8910924792289734,
+            "lpips": 0.07733104564249516
+          },
+          "test_pose_opt": {
+            "psnr": 29.086593627929688,
+            "ssim": 0.919922262430191,
+            "lpips": 0.07248364388942719
+          }
+        },
+        "blurfactory": {
+          "at_arrival": {
+            "psnr": 18.84702730178833,
+            "ssim": 0.529526449739933,
+            "lpips": 0.4369375929236412
+          },
+          "native_orb": {
+            "psnr": 19.30320119857788,
+            "ssim": 0.5512415319681168,
+            "lpips": 0.37792855501174927
+          },
+          "pose_transfer": {
+            "psnr": 18.846203327178955,
+            "ssim": 0.5418416559696198,
+            "lpips": 0.3781163841485977
+          },
+          "test_pose_opt": {
+            "psnr": 19.826921939849854,
+            "ssim": 0.5879810154438019,
+            "lpips": 0.37417932599782944
+          }
+        },
+        "blurpool": {
+          "at_arrival": {
+            "psnr": 19.40537166595459,
+            "ssim": 0.5395858436822891,
+            "lpips": 0.354848887771368
+          },
+          "native_orb": {
+            "psnr": 20.499264240264893,
+            "ssim": 0.5577783733606339,
+            "lpips": 0.3087881952524185
+          },
+          "pose_transfer": {
+            "psnr": 25.177154541015625,
+            "ssim": 0.6985756456851959,
+            "lpips": 0.2161172814667225
+          },
+          "test_pose_opt": {
+            "psnr": 29.313176155090332,
+            "ssim": 0.8465517461299896,
+            "lpips": 0.15636927634477615
+          }
+        },
+        "blurtanabata": {
+          "at_arrival": {
+            "psnr": 14.920246362686157,
+            "ssim": 0.39961275458335876,
+            "lpips": 0.37866972386837006
+          },
+          "native_orb": {
+            "psnr": 13.515945434570312,
+            "ssim": 0.3160723187029362,
+            "lpips": 0.37650856375694275
+          },
+          "pose_transfer": {
+            "psnr": 17.919973850250244,
+            "ssim": 0.5541266649961472,
+            "lpips": 0.28900427743792534
+          },
+          "test_pose_opt": {
+            "psnr": 22.23378896713257,
+            "ssim": 0.7461903989315033,
+            "lpips": 0.23987172916531563
+          }
+        },
+        "blurwine": {
+          "at_arrival": {
+            "psnr": 18.742316722869873,
+            "ssim": 0.6099141091108322,
+            "lpips": 0.27850231900811195
+          },
+          "native_orb": {
+            "psnr": 17.87698793411255,
+            "ssim": 0.5328629910945892,
+            "lpips": 0.22676947712898254
+          },
+          "pose_transfer": {
+            "psnr": 22.362807750701904,
+            "ssim": 0.763605460524559,
+            "lpips": 0.1989176757633686
+          },
+          "test_pose_opt": {
+            "psnr": 23.811688899993896,
+            "ssim": 0.8126355111598969,
+            "lpips": 0.19244042038917542
+          }
+        }
+      }
+    },
+    "separate_live_timing": {
+      "note": "A first attempt lost the active ORB map at Tanabata visit 7. Restarted Tanabata and Wine separately. Totals only include completed scenes, excluding the failed run. These timings do not belong to the fixed-packet replay.",
+      "completed_scenes": {
+        "blurcozy2room": {
+          "train_frames": 28,
+          "online_seconds": 2.91931453399593,
+          "mapped_fps": 9.591292638711959,
+          "p95_ms": 172.33080371224787
+        },
+        "blurfactory": {
+          "train_frames": 27,
+          "online_seconds": 2.591439915995579,
+          "mapped_fps": 10.418918005138137,
+          "p95_ms": 153.15744596882723
+        },
+        "blurpool": {
+          "train_frames": 29,
+          "online_seconds": 3.027641816996038,
+          "mapped_fps": 9.578411764960093,
+          "p95_ms": 170.0954502361128
+        },
+        "blurtanabata": {
+          "train_frames": 29,
+          "online_seconds": 2.923064006958157,
+          "mapped_fps": 9.921096469652205,
+          "p95_ms": 155.49005844804924
+        },
+        "blurwine": {
+          "train_frames": 29,
+          "online_seconds": 2.805780855997,
+          "mapped_fps": 10.335803645539952,
+          "p95_ms": 154.12531439505983
+        }
+      },
+      "mapped_fps": 9.952870264594054
+    }
+  },
+  "simple_online": {
+    "SSIM weight 0.5": {
+      "mean": {
+        "native_orb": {
+          "psnr": 20.48288
+        },
+        "pose_transfer": {
+          "psnr": 22.52448,
+          "ssim": 0.70124,
+          "lpips": 0.27396000000000004
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "native_orb": {
+            "psnr": 24.2608
+          },
+          "pose_transfer": {
+            "psnr": 27.1008,
+            "ssim": 0.8925,
+            "lpips": 0.0864
+          }
+        },
+        "blurfactory": {
+          "native_orb": {
+            "psnr": 19.5119
+          },
+          "pose_transfer": {
+            "psnr": 19.2585,
+            "ssim": 0.5624,
+            "lpips": 0.4127
+          }
+        },
+        "blurpool": {
+          "native_orb": {
+            "psnr": 20.7685
+          },
+          "pose_transfer": {
+            "psnr": 25.6388,
+            "ssim": 0.7258,
+            "lpips": 0.2672
+          }
+        },
+        "blurtanabata": {
+          "native_orb": {
+            "psnr": 16.5368
+          },
+          "pose_transfer": {
+            "psnr": 17.9857,
+            "ssim": 0.5491,
+            "lpips": 0.3703
+          }
+        },
+        "blurwine": {
+          "native_orb": {
+            "psnr": 21.3364
+          },
+          "pose_transfer": {
+            "psnr": 22.6386,
+            "ssim": 0.7764,
+            "lpips": 0.2332
+          }
+        }
+      }
+    },
+    "SSIM weight 0.08": {
+      "mean": {
+        "native_orb": {
+          "psnr": 20.50344
+        },
+        "pose_transfer": {
+          "psnr": 22.49908,
+          "ssim": 0.69308,
+          "lpips": 0.27690000000000003
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "native_orb": {
+            "psnr": 24.305
+          },
+          "pose_transfer": {
+            "psnr": 27.238,
+            "ssim": 0.8905,
+            "lpips": 0.0905
+          }
+        },
+        "blurfactory": {
+          "native_orb": {
+            "psnr": 19.4424
+          },
+          "pose_transfer": {
+            "psnr": 19.4243,
+            "ssim": 0.5664,
+            "lpips": 0.4152
+          }
+        },
+        "blurpool": {
+          "native_orb": {
+            "psnr": 20.6937
+          },
+          "pose_transfer": {
+            "psnr": 25.3763,
+            "ssim": 0.7075,
+            "lpips": 0.2603
+          }
+        },
+        "blurtanabata": {
+          "native_orb": {
+            "psnr": 16.4589
+          },
+          "pose_transfer": {
+            "psnr": 17.8017,
+            "ssim": 0.5302,
+            "lpips": 0.3767
+          }
+        },
+        "blurwine": {
+          "native_orb": {
+            "psnr": 21.6172
+          },
+          "pose_transfer": {
+            "psnr": 22.6551,
+            "ssim": 0.7708,
+            "lpips": 0.2418
+          }
+        }
+      }
+    },
+    "SSIM weight 0.5 and new Gaussian radius 1.1 px after initialization": {
+      "mean": {
+        "native_orb": {
+          "psnr": 20.530440000000002
+        },
+        "pose_transfer": {
+          "psnr": 22.464260000000003,
+          "ssim": 0.70174,
+          "lpips": 0.26039999999999996
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "native_orb": {
+            "psnr": 24.1496
+          },
+          "pose_transfer": {
+            "psnr": 26.9345,
+            "ssim": 0.8887,
+            "lpips": 0.0849
+          }
+        },
+        "blurfactory": {
+          "native_orb": {
+            "psnr": 19.8084
+          },
+          "pose_transfer": {
+            "psnr": 19.5563,
+            "ssim": 0.5804,
+            "lpips": 0.3648
+          }
+        },
+        "blurpool": {
+          "native_orb": {
+            "psnr": 20.682
+          },
+          "pose_transfer": {
+            "psnr": 25.2469,
+            "ssim": 0.7136,
+            "lpips": 0.2629
+          }
+        },
+        "blurtanabata": {
+          "native_orb": {
+            "psnr": 16.4868
+          },
+          "pose_transfer": {
+            "psnr": 17.9559,
+            "ssim": 0.5504,
+            "lpips": 0.365
+          }
+        },
+        "blurwine": {
+          "native_orb": {
+            "psnr": 21.5254
+          },
+          "pose_transfer": {
+            "psnr": 22.6277,
+            "ssim": 0.7756,
+            "lpips": 0.2244
+          }
+        }
+      }
+    },
+    "Camera Adam betas 0.72 and 0.99": {
+      "mean": {
+        "native_orb": {
+          "psnr": 20.55652
+        },
+        "pose_transfer": {
+          "psnr": 22.3449,
+          "ssim": 0.6970200000000001,
+          "lpips": 0.2736
+        }
+      },
+      "scenes": {
+        "blurcozy2room": {
+          "native_orb": {
+            "psnr": 24.5407
+          },
+          "pose_transfer": {
+            "psnr": 26.7142,
+            "ssim": 0.8864,
+            "lpips": 0.0888
+          }
+        },
+        "blurfactory": {
+          "native_orb": {
+            "psnr": 19.6142
+          },
+          "pose_transfer": {
+            "psnr": 19.3925,
+            "ssim": 0.5701,
+            "lpips": 0.3955
+          }
+        },
+        "blurpool": {
+          "native_orb": {
+            "psnr": 20.6642
+          },
+          "pose_transfer": {
+            "psnr": 24.8941,
+            "ssim": 0.6996,
+            "lpips": 0.2748
+          }
+        },
+        "blurtanabata": {
+          "native_orb": {
+            "psnr": 16.5761
+          },
+          "pose_transfer": {
+            "psnr": 18.267,
+            "ssim": 0.5609,
+            "lpips": 0.3714
+          }
+        },
+        "blurwine": {
+          "native_orb": {
+            "psnr": 21.3874
+          },
+          "pose_transfer": {
+            "psnr": 22.4567,
+            "ssim": 0.7681,
+            "lpips": 0.2375
+          }
+        }
+      }
+    }
+  },
+  "offline_tanabata": {
+    "initialization": "Unchanged reference Tanabata online map, cameras and shutter motions. No test pixels or ground-truth poses used by BA.",
+    "map_sha256": "e3fefc05e6a55a670e9a1d93303692faa2d8a5aad561404b558d01319364e5c1",
+    "short_schedule": "2300 total steps. old/full3/full5 use full resolution with initial pose LR 0.001/0.003/0.005. pyr/pyr3/pyr5 use 8x, 4x and 2x average pooling for the loss in successive tenths of training, then full resolution with the same three LR choices.",
+    "short_2300": {
+      "old": {
+        "pose_transfer": {
+          "psnr": 17.79112696647644,
+          "ssim": 0.5255675613880157,
+          "lpips": 0.2868372015655041
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.4389612140707937,
+          "center_span_percent": 9.312559978248276,
+          "rotation_rmse_deg": 3.5598326784814773
+        }
+      },
+      "pyr": {
+        "pose_transfer": {
+          "psnr": 18.025662183761597,
+          "ssim": 0.5369630381464958,
+          "lpips": 0.28547924757003784
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.4327711943072371,
+          "center_span_percent": 9.181238739681246,
+          "rotation_rmse_deg": 3.5481523214984567
+        }
+      },
+      "pyr3": {
+        "pose_transfer": {
+          "psnr": 18.27500081062317,
+          "ssim": 0.5562025755643845,
+          "lpips": 0.28034819290041924
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.4069338188283017,
+          "center_span_percent": 8.633098947108817,
+          "rotation_rmse_deg": 3.4192262173364565
+        }
+      },
+      "full3": {
+        "pose_transfer": {
+          "psnr": 17.504145860671997,
+          "ssim": 0.519237831234932,
+          "lpips": 0.2978396415710449
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.4362822187613559,
+          "center_span_percent": 9.25572510605257,
+          "rotation_rmse_deg": 3.5180134680696735
+        }
+      },
+      "full5": {
+        "pose_transfer": {
+          "psnr": 17.587979793548584,
+          "ssim": 0.5230101868510246,
+          "lpips": 0.29704365506768227
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.43359587427813157,
+          "center_span_percent": 9.19873432117145,
+          "rotation_rmse_deg": 3.509102937102307
+        }
+      },
+      "pyr5": {
+        "pose_transfer": {
+          "psnr": 18.25347399711609,
+          "ssim": 0.5534608289599419,
+          "lpips": 0.2851840406656265
+        },
+        "training_pose_rmse": {
+          "center_rmse": 0.39991228269901186,
+          "center_span_percent": 8.484137092969004,
+          "rotation_rmse_deg": 3.3531760864382596
+        }
+      }
+    },
+    "sparse_schedule": "Before standard global photometric BA, adjust training cameras with RootSIFT tracks of length >=4, ratio 0.76 and 20 robust reprojection iterations, restoring scale about the first camera. Keep the initial Gaussian centers unchanged.",
+    "sparse_10000": {
+      "native_orb": {
+        "psnr": 15.034783840179443,
+        "ssim": 0.3914550431072712,
+        "lpips": 0.24736229330301285
+      },
+      "pose_transfer": {
+        "psnr": 18.508328437805176,
+        "ssim": 0.577253520488739,
+        "lpips": 0.15229352191090584
+      },
+      "test_pose_opt": {
+        "psnr": 25.980751037597656,
+        "ssim": 0.8746891468763351,
+        "lpips": 0.07522347383201122
+      },
+      "training_pose_rmse": {
+        "center_rmse": 0.011621384867606301,
+        "center_span_percent": 0.24654762229730062,
+        "rotation_rmse_deg": 0.6666361350679879
+      }
+    },
+    "pyr3_10000": {
+      "native_orb": {
+        "psnr": 16.71566653251648,
+        "ssim": 0.4725036546587944,
+        "lpips": 0.24965881183743477
+      },
+      "pose_transfer": {
+        "psnr": 18.223499298095703,
+        "ssim": 0.5358049869537354,
+        "lpips": 0.22771308198571205
+      },
+      "test_pose_opt": {
+        "psnr": 21.47206950187683,
+        "ssim": 0.6985644176602364,
+        "lpips": 0.19144663959741592
+      },
+      "training_pose_rmse": {
+        "center_rmse": 0.4060024185945774,
+        "center_span_percent": 8.613339295772256,
+        "rotation_rmse_deg": 3.387565122893933
+      }
+    }
+  },
+  "offline_controls_2300": {
+    "note": "Each pair starts from the same reference online map, with the old and pyr3 schedules described under offline_tanabata. Results at 2300 total steps, no test pose fitting.",
+    "scenes": {
+      "blurfactory": {
+        "map_sha256": "6a410969189d1e8bef25899672f7a6e8a33813e0e19a5e6912d58abee2b68f8a",
+        "old": {
+          "native_orb": {
+            "psnr": 21.423597812652588
+          },
+          "pose_transfer": {
+            "psnr": 21.190860271453857,
+            "ssim": 0.6629709899425507,
+            "lpips": 0.25671597942709923
+          },
+          "training_pose_rmse": {
+            "center_rmse": 0.06593546936070434,
+            "center_span_percent": 2.529439354818491,
+            "rotation_rmse_deg": 0.9263092042943333
+          }
+        },
+        "pyr3": {
+          "native_orb": {
+            "psnr": 21.466308116912842
+          },
+          "pose_transfer": {
+            "psnr": 21.22822904586792,
+            "ssim": 0.6660683453083038,
+            "lpips": 0.25571807101368904
+          },
+          "training_pose_rmse": {
+            "center_rmse": 0.06262128548163,
+            "center_span_percent": 2.402299482847978,
+            "rotation_rmse_deg": 0.8664582746845819
+          }
+        }
+      },
+      "blurwine": {
+        "map_sha256": "4f8d90c292d05231847ef6ba009ea27da305ff66b8e5ef5b1b87a94f982a560c",
+        "old": {
+          "native_orb": {
+            "psnr": 22.026947498321533
+          },
+          "pose_transfer": {
+            "psnr": 23.506539344787598,
+            "ssim": 0.813589558005333,
+            "lpips": 0.1297440081834793
+          },
+          "training_pose_rmse": {
+            "center_rmse": 0.00594193276838431,
+            "center_span_percent": 0.16346597196387294,
+            "rotation_rmse_deg": 0.09179060971659536
+          }
+        },
+        "pyr3": {
+          "native_orb": {
+            "psnr": 22.03050661087036
+          },
+          "pose_transfer": {
+            "psnr": 23.45383310317993,
+            "ssim": 0.8114222437143326,
+            "lpips": 0.1348518393933773
+          },
+          "training_pose_rmse": {
+            "center_rmse": 0.005857633415505166,
+            "center_span_percent": 0.16114684850834757,
+            "rotation_rmse_deg": 0.09532447117560568
+          }
+        }
+      }
+    }
+  }
+}
